@@ -1,9 +1,9 @@
-import { countMcpTools, type BotMcpServer } from '@dev-ops/devops-bot'
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import type { Database } from '../../../platform/database/client.ts'
 import type { SecretCipher } from '../../configuration/configuration.crypto.ts'
 import { credential, credentialVersion } from '../../configuration/configuration.tables.ts'
 import { botMcpServer } from '../bots.platform.tables.ts'
+import { countMcpTools, type BotMcpServerConfig } from './mcp-client.ts'
 import { fetchBotMcp } from './mcp-fetch.ts'
 
 type ServerFields = Pick<typeof botMcpServer.$inferSelect, 'name' | 'url' | 'credential_id' | 'exposure'>
@@ -13,7 +13,7 @@ async function connection(
   cipher: SecretCipher | null,
   teamId: string,
   row: ServerFields,
-): Promise<BotMcpServer> {
+): Promise<BotMcpServerConfig> {
   if (row.exposure !== 'direct' && row.exposure !== 'deferred') throw new Error('MCP 工具暴露方式不合法')
   const headers: Record<string, string> = {}
   if (row.credential_id) {
@@ -52,12 +52,12 @@ async function connection(
 }
 
 /**
- * 读取给予当前 Bot 的远程服务器。只在执行进程中解密当前有效的凭据。
+ * 读取给予当前 Bot 的远程 MCP 服务器，仅在执行进程中解密当前有效的凭据。
  * @param db 执行进程数据库。
  * @param cipher 团队凭据解密器。
  * @param teamId 当前运行团队。
  * @param botId 当前运行 Bot。
- * @returns 可用服务器配置；已撤销或超期的凭据使该服务不可用。
+ * @returns 可用服务器配置列表。
  */
 export async function readBotMcpServers(db: Database, cipher: SecretCipher | null, teamId: string, botId: string) {
   const rows = await db
@@ -81,12 +81,12 @@ export async function readBotMcpServers(db: Database, cipher: SecretCipher | nul
 }
 
 /**
- * 使用同一公网传输验证管理员配置的 MCP 工作能力。
+ * 使用同一公网 HTTPS 安全传输验证管理员配置的远程 MCP 连通性与工具数量。
  * @param db 平台数据库。
  * @param cipher 团队凭据解密器。
  * @param teamId 服务器所属团队。
  * @param row 已授权的服务配置。
- * @returns 工具数量，以及经过归类的失败状态。
+ * @returns 连通状态与工具数量。
  */
 export async function tryBotMcpConnection(
   db: Database,

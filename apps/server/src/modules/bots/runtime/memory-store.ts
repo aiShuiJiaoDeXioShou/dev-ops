@@ -1,12 +1,3 @@
-import {
-  ESSENTIAL_MEMORY_BUDGET_BYTES,
-  MAX_MEMORY_LENGTH,
-  normalizeMemory,
-  type MemoryDraft,
-  type MemoryEntry,
-  type MemoryPatch,
-  type MemoryStore,
-} from '@dev-ops/devops-bot'
 import { and, asc, count, desc, eq, ilike, ne, or, sql, type SQL } from 'drizzle-orm'
 import type { Database } from '../../../platform/database/client.ts'
 import { isUniqueViolation } from '../../../platform/database/errors.ts'
@@ -15,11 +6,36 @@ import { ApiError } from '../../../platform/http/errors.ts'
 import {
   lockBotRunLease,
   type BotRunLease,
-  type ConversationBotRunRecord,
+  type BotRunRecord,
   type BotRunTransaction,
 } from '../bots.run-queue.repository.ts'
 import { botMemory } from '../bots.tables.ts'
 import { hasChatCredential } from './content.ts'
+
+export const MAX_MEMORY_LENGTH = 2000
+export const ESSENTIAL_MEMORY_BUDGET_BYTES = 8192
+
+export interface MemoryDraft {
+  scope: 'bot' | 'user'
+  content: string
+  essential: boolean
+}
+
+export interface MemoryEntry extends MemoryDraft {
+  id: string
+}
+
+export interface MemoryPatch {
+  content?: string
+  essential?: boolean
+}
+
+export interface MemoryStore {
+  search(query: string, limit: number): Promise<MemoryEntry[]>
+  add(entry: MemoryDraft): Promise<MemoryEntry>
+  patch(id: string, change: MemoryPatch): Promise<MemoryEntry>
+  remove(id: string): Promise<void>
+}
 
 const USER_LIMIT = 100
 const BOT_LIMIT = 200
@@ -27,12 +43,21 @@ type ReadDb = Pick<Database, 'select'>
 export type MemoryRow = typeof botMemory.$inferSelect
 export type MemoryScope = { teamId: string; botId: string; userId: string }
 
+/**
+ * 规范化记忆文本用于去重和模糊检索（统一小写并折叠空白）。
+ * @param text 原始记忆正文或查询词。
+ * @returns 规范化字符串。
+ */
+export function normalizeMemory(text: string): string {
+  return text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
+}
+
 function missing(): never {
   throw new ApiError(ERROR_CODES.NOT_FOUND, '记忆不存在或不可见')
 }
 
 function limitExceeded(): never {
-  throw new ApiError(ERROR_CODES.BOT_MEMORY_LIMIT, '记忆已达到容量上限，请先整理已有条目')
+  throw new ApiError(ERROR_CODES.BOT_MEMORY_LIMIT, '记忆已达到容量上限，请先清理已有条目')
 }
 
 function checkedContent(value: string) {
@@ -53,12 +78,8 @@ function toMemoryEntry(row: MemoryRow): MemoryEntry {
   return { id: row.id, scope: knownScope(row), content: row.content, essential: row.essential }
 }
 
-/** 整理归档的历史仍可追溯，但不再注入常驻上下文或占用可编辑容量。 */
-export const activeMemory = sql`coalesce(${botMemory.source_detail}->>'archived', 'false') <> 'true'`
-
 function visible(scope: MemoryScope) {
   return and(
-    activeMemory,
     eq(botMemory.team_id, scope.teamId),
     eq(botMemory.bot_id, scope.botId),
     or(eq(botMemory.scope, 'bot'), and(eq(botMemory.scope, 'user'), eq(botMemory.user_id, scope.userId))),
@@ -74,7 +95,12 @@ function target(scope: MemoryScope, kind: MemoryDraft['scope']) {
   )
 }
 
-/** 按团队与 Bot 串行维护记忆条数和常驻字节预算。 */
+/**
+ * 按团队与 Bot 串行维护记忆条数和常驻字节预算。
+ * @param tx 当前写事务。
+ * @param scope 团队与 Bot 归属。
+ * @returns 获取事务级咨询锁后完成。
+ */
 export async function lockMemoryScope(tx: BotRunTransaction, scope: Pick<MemoryScope, 'teamId' | 'botId'>) {
   await tx.execute(
     sql`select pg_advisory_xact_lock(hashtextextended(${`bot-memory:${scope.teamId}:${scope.botId}`}, 0))`,
@@ -91,7 +117,6 @@ async function assertBudget(tx: BotRunTransaction, scope: MemoryScope, entry: Me
       and(
         eq(botMemory.team_id, scope.teamId),
         eq(botMemory.bot_id, scope.botId),
-        activeMemory,
         eq(botMemory.essential, true),
         replacing ? ne(botMemory.id, replacing) : undefined,
         entry.scope === 'user' ? or(eq(botMemory.scope, 'bot'), eq(botMemory.user_id, scope.userId)) : undefined,
@@ -107,17 +132,19 @@ async function assertBudget(tx: BotRunTransaction, scope: MemoryScope, entry: Me
   if (used + Buffer.byteLength(`- ${JSON.stringify(entry.content)}\n`) > ESSENTIAL_MEMORY_BUDGET_BYTES) limitExceeded()
 }
 
-/** 复用规范化后相同的条目，或在容量允许时保存带有来源的新条目。 */
+/**
+ * 复用规范化后相同的条目，或在容量允许时保存带有来源会话的新条目。
+ * @param tx 写事务。
+ * @param scope 记忆归属范围。
+ * @param entry 新记忆内容与范围。
+ * @param source 来源用户、来源会话与写入方类型。
+ * @returns 持久化后的记忆记录。
+ */
 export async function addScopedMemory(
   tx: BotRunTransaction,
   scope: MemoryScope,
   entry: MemoryDraft,
-  source: {
-    userId: string
-    conversationId?: string
-    kind: 'user' | 'bot'
-    consolidation?: { runId: string; from: string; to: string; conversationIds: string[]; mergedMemoryIds: string[] }
-  },
+  source: { userId: string; chatId?: string; kind: 'user' | 'bot' },
 ) {
   const content = checkedContent(entry.content)
   const normalized = normalizeMemory(content)
@@ -127,7 +154,7 @@ export async function addScopedMemory(
     .from(botMemory)
     .where(and(within, eq(botMemory.normalized_content, normalized)))
   if (previous) return previous
-  const [total] = await tx.select({ amount: count() }).from(botMemory).where(and(within, activeMemory))
+  const [total] = await tx.select({ amount: count() }).from(botMemory).where(within)
   if ((total?.amount ?? 0) >= (entry.scope === 'bot' ? BOT_LIMIT : USER_LIMIT)) limitExceeded()
   await assertBudget(tx, scope, { ...entry, content })
   const [saved] = await tx
@@ -141,8 +168,7 @@ export async function addScopedMemory(
       normalized_content: normalized,
       essential: entry.essential,
       source_user_id: source.userId,
-      source_conversation_id: source.conversationId,
-      ...(source.consolidation ? { source_kind: 'consolidation', source_detail: source.consolidation } : {}),
+      source_chat_id: source.chatId ?? null,
       updated_by_kind: source.kind,
     })
     .returning()
@@ -150,7 +176,14 @@ export async function addScopedMemory(
   return saved
 }
 
-/** 更新可写记忆中明确提供的字段，保留原始来源和归属。 */
+/**
+ * 更新可写记忆中明确提供的字段，保留原始来源和归属。
+ * @param tx 写事务。
+ * @param row 原记录。
+ * @param change 待更新字段。
+ * @param kind 写入方（bot 或 user）。
+ * @returns 更新后的记忆记录。
+ */
 export async function patchScopedMemory(
   tx: BotRunTransaction,
   row: MemoryRow,
@@ -184,7 +217,12 @@ export async function patchScopedMemory(
   }
 }
 
-/** 读取当前执行范围内的常驻记忆，供模型按同一格式应用字节预算。 */
+/**
+ * 读取当前执行范围内的常驻记忆，供模型系统提示词按字节预算注入。
+ * @param db 数据库连接。
+ * @param scope 团队、Bot 与触发人范围。
+ * @returns 常驻记忆数组。
+ */
 export async function readEssentialMemories(db: ReadDb, scope: MemoryScope): Promise<MemoryEntry[]> {
   const rows = await db
     .select()
@@ -195,7 +233,11 @@ export async function readEssentialMemories(db: ReadDb, scope: MemoryScope): Pro
   return rows.map(toMemoryEntry)
 }
 
-/** 生成中文关键词匹配条件，结合子串与 PostgreSQL trigram。 */
+/**
+ * 生成中文关键词匹配条件，结合子串与 PostgreSQL trigram。
+ * @param query 查询关键词。
+ * @returns WHERE 过滤条件与相关性排序表达式。
+ */
 export function memorySearchCondition(query?: string): { filter?: SQL; relevance?: SQL } {
   const search = normalizeMemory(query ?? '').slice(0, 200)
   if (!search) return {}
@@ -209,9 +251,16 @@ export function memorySearchCondition(query?: string): { filter?: SQL; relevance
   }
 }
 
-/** 装配本轮的 PostgreSQL 记忆端口；旧租约无法读写当前用户的记忆。 */
-export function createPgMemoryStore(db: Database, run: ConversationBotRunRecord, lease: BotRunLease): MemoryStore {
+/**
+ * 装配单次运行内的 PostgreSQL 记忆端口；每次读写均校验运行租约仍有效。
+ * @param db 执行服务数据库。
+ * @param run 当前运行记录。
+ * @param lease 当前运行租约。
+ * @returns 记忆检索、新增、局部修改与删除能力。
+ */
+export function createPgMemoryStore(db: Database, run: BotRunRecord, lease: BotRunLease): MemoryStore {
   const scope = { teamId: run.team_id, botId: run.bot_id, userId: run.trigger_user_id }
+
   async function withLease<Result>(action: (tx: BotRunTransaction) => Promise<Result>, write: boolean) {
     return db.transaction(async (tx) => {
       const claimed = await lockBotRunLease(tx, lease)
@@ -221,13 +270,15 @@ export function createPgMemoryStore(db: Database, run: ConversationBotRunRecord,
         claimed.team_id !== scope.teamId ||
         claimed.bot_id !== scope.botId ||
         claimed.trigger_user_id !== scope.userId ||
-        claimed.conversation_id !== run.conversation_id
-      )
+        claimed.chat_id !== run.chat_id
+      ) {
         missing()
+      }
       if (write) await lockMemoryScope(tx, scope)
       return action(tx)
     })
   }
+
   async function find(tx: BotRunTransaction, id: string) {
     if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/iu.test(id)) missing()
     const [row] = await tx
@@ -237,8 +288,8 @@ export function createPgMemoryStore(db: Database, run: ConversationBotRunRecord,
     if (!row) missing()
     return row
   }
+
   return {
-    /** 按相关性返回受限范围内匹配的记忆。 */
     search(query, limit) {
       return withLease(async (tx) => {
         const match = memorySearchCondition(query)
@@ -251,28 +302,25 @@ export function createPgMemoryStore(db: Database, run: ConversationBotRunRecord,
         return rows.map(toMemoryEntry)
       }, false)
     },
-    /** 保存来源为当前会话与触发人的记忆。 */
     add(entry) {
       return withLease(
         async (tx) =>
           toMemoryEntry(
             await addScopedMemory(tx, scope, entry, {
               userId: scope.userId,
-              conversationId: run.conversation_id,
+              chatId: run.chat_id,
               kind: 'bot',
             }),
           ),
         true,
       )
     },
-    /** 只修改当前执行范围内的条目。 */
     patch(id, change) {
       return withLease(
         async (tx) => toMemoryEntry(await patchScopedMemory(tx, await find(tx, id), change, 'bot')),
         true,
       )
     },
-    /** 删除当前执行范围内的条目。 */
     remove(id) {
       return withLease(async (tx) => {
         const row = await find(tx, id)

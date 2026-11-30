@@ -1,261 +1,379 @@
-import { createCliGateway } from './cli-gateway.ts'
-import {
-  localTools,
-  memoryTools,
-  compactBotSession,
-  runBotSession,
-  webTools,
-  type RunOutcome,
-  type CompactBotSessionOptions,
-} from '@dev-ops/devops-bot'
-import { dirname, resolve } from 'node:path'
-import { fileURLToPath } from 'node:url'
-import type { Database } from '../../../platform/database/client.ts'
+import type { CredentialStore, Models } from '@earendil-works/pi-ai'
+import { and, eq, isNull } from 'drizzle-orm'
+import { Check } from 'typebox/value'
 import type { AppConfig } from '../../../platform/config/env.ts'
-import { createStorageService } from '../../storage/storage.service.ts'
 import type { SecretCipher } from '../../configuration/configuration.crypto.ts'
+import type { BotActor } from '../../identity/identity.bot-delegation.ts'
+import { authUser, teamMember } from '../../identity/identity.tables.ts'
+import { appendChatRow, updateChatRowBody } from '../bots.chat.rows.ts'
+import { botChat, botChatRow } from '../bots.chat.tables.ts'
 import {
   finishBotRun,
-  isConversationBotRun,
-  releaseInterruptedBotRun,
-  renewBotRunLease,
+  heartbeatBotRunLease,
+  type BotRunFailureKind,
+  type BotRunLease,
   type BotRunRecord,
 } from '../bots.run-queue.repository.ts'
-import type { BotCallLog } from './tool-call-log.ts'
-import { loadBotRunContext } from './context.ts'
+import {
+  botApprovalModeSchema,
+  botEnabledDomainsSchema,
+  botThinkingLevelSchema,
+  type BotPlatformDomain,
+} from '../bots.schema.ts'
+import { skillVersionsOf } from '../bots.skills.ts'
+import { bot, botModelConnection } from '../bots.tables.ts'
+import { readTeamBotContext } from '../bots.team-context.ts'
+import { runAgentLoop } from './agent-loop.ts'
+import { redactChatContent } from './content.ts'
+import { createCoreTools } from './core-tools.ts'
 import { createPgCredentialStore } from './credential-store.ts'
-import { createConversationAttachmentTool } from './conversation-attachment-tool.ts'
-import { issueBotRunToken, revokeBotRunToken } from '../bots.run-tokens.ts'
-import { createTodoTool } from './todo-tools.ts'
+import { openMcpToolSession, type McpRuntimeSession } from './mcp-client.ts'
 import { readBotMcpServers } from './mcp-configuration.ts'
 import { fetchBotMcp } from './mcp-fetch.ts'
-import { executeBotMemoryConsolidation } from './memory-consolidation.ts'
-import { createPgMemoryStore } from './memory-store.ts'
-import { fetchBotPublicPage } from './public-page.ts'
-import { createSkillViewTool } from './skill-tool.ts'
-import { createPgRunInputQueue } from './run-input-queue.ts'
-import { createPgSessionStore, hasSavedBotInput } from './session-store.ts'
-import { createPgRunSink } from './run-sink.ts'
-import { auditBotWebTools } from './web-tool-audit.ts'
+import { createPgMemoryStore, readEssentialMemories } from './memory-store.ts'
+import { createRuntimeModels } from './model-catalog.ts'
+import { createPlatformTools } from './platform-tools.ts'
+import { readRuntimeSkills } from './skill-resources.ts'
+import type { BotRuntimeServices, BotRuntimeTool } from './tool-types.ts'
 
-export type BotRunner = typeof runBotSession
-export type BotCompactor = typeof compactBotSession
+export type ModelsFactory = (credentials: CredentialStore) => Models
 
-type RuntimeOptions = {
+export interface ExecuteBotRunDeps {
   config: AppConfig
-  db: Database
+  services: BotRuntimeServices
   cipher: SecretCipher | null
-  execute: BotRunner
-  compact?: BotCompactor
-  onFailure: (run: BotRunRecord) => void
-  logCall?: (event: BotCallLog) => void
+  createModels?: ModelsFactory
+  onFailure?: (run: BotRunRecord) => void
 }
 
-const unavailable: RunOutcome = {
-  status: 'failed',
-  failureKind: 'model_unavailable',
-  failureMessage: 'Bot 的模型连接、会话或触发人已不可用',
-  turns: 0,
-  usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, costUsd: 0 },
+async function updateSubagentStatusRow(
+  services: BotRuntimeServices,
+  run: BotRunRecord,
+  patch: { status: string; summary?: string; failureMessage?: string },
+) {
+  if (run.run_mode !== 'subagent') return
+  const [row] = await services.db
+    .select()
+    .from(botChatRow)
+    .where(
+      and(
+        eq(botChatRow.team_id, run.team_id),
+        eq(botChatRow.chat_id, run.chat_id),
+        eq(botChatRow.run_id, run.id),
+        eq(botChatRow.kind, 'subagent_status'),
+      ),
+    )
+  if (!row) return
+  await updateChatRowBody(services.db, run.team_id, run.chat_id, row.id, {
+    ...(row.body as Record<string, unknown>),
+    ...patch,
+  })
 }
 
 /**
- * 在当前代次内调用运行库，订阅停止请求并持久化结果。
- * @param options 已校验配置、数据库与运行时依赖。
- * @param run 已领取的运行。
+ * 执行一条已拿到租约的云端 GrokBot 运行（覆盖私聊、群聊、审批续跑、隐藏子代理与定时任务）。
+ * @param deps 配置、平台领域服务、凭据解密器与可选模型集合工厂（测试可注入 fauxProvider）。
+ * @param run 已领取的运行记录。
  * @param shutdown 执行进程关闭信号。
- * @returns 本次运行结束后完成，写入异常向进程调度器传播。
+ * @returns 运行结束、挂起等待审批或被中止后完成。
  */
-export async function executeClaimedBotRun(options: RuntimeOptions, run: BotRunRecord, shutdown: AbortSignal) {
-  const { db, config } = options
-  if (!run.lease_owner) throw new Error('Bot 运行缺少租约领取者')
-  const lease = { id: run.id, owner: run.lease_owner, epoch: run.lease_epoch }
-  const cancellation = new AbortController()
-  const signal = AbortSignal.any([cancellation.signal, shutdown])
-  let gateway: Awaited<ReturnType<typeof createCliGateway>> | undefined
-  let heartbeat: Promise<void> | undefined
-  let leaseIsValid = true
-  const timer = setInterval(() => {
-    if (heartbeat || signal.aborted) return
-    heartbeat = renewBotRunLease(db, lease, config.BOT_LEASE_TTL_SECONDS)
+export async function executeClaimedBotRun(
+  deps: ExecuteBotRunDeps,
+  run: BotRunRecord,
+  shutdown: AbortSignal,
+): Promise<void> {
+  const { config, services, cipher } = deps
+  const db = services.db
+  const lease: BotRunLease = {
+    id: run.id,
+    owner: run.lease_owner ?? '',
+    epoch: run.lease_epoch,
+  }
+
+  const runController = new AbortController()
+  const timeoutSignal = AbortSignal.timeout(config.BOT_RUN_TIMEOUT_SECONDS * 1_000)
+  const signal = AbortSignal.any([shutdown, runController.signal, timeoutSignal])
+  let stopRequested = run.stop_requested
+
+  const heartbeat = setInterval(() => {
+    void heartbeatBotRunLease(db, lease, config.BOT_LEASE_TTL_SECONDS)
       .then((state) => {
-        if (!state) leaseIsValid = false
-        if (!state || state.stopRequested) cancellation.abort()
+        if (!state.alive || state.stopRequested) {
+          stopRequested = true
+          runController.abort()
+        }
       })
       .catch(() => {
-        leaseIsValid = false
-        options.onFailure(run)
-        cancellation.abort()
-      })
-      .finally(() => {
-        heartbeat = undefined
+        runController.abort()
       })
   }, config.BOT_LEASE_HEARTBEAT_SECONDS * 1_000)
-  const sink = isConversationBotRun(run)
-    ? createPgRunSink(db, run, lease, () => cancellation.abort(), {
-        hop: config.BOT_RELAY_HOP_LIMIT,
-        reply: config.BOT_RELAY_REPLY_LIMIT,
-      })
-    : null
-  try {
-    if (run.kind === 'memory_consolidation') {
-      await executeBotMemoryConsolidation(options, run, lease, signal)
-      if (leaseIsValid && shutdown.aborted) await releaseInterruptedBotRun(db, lease, config.BOT_RESUME_LIMIT)
-      else if (leaseIsValid && cancellation.signal.aborted)
-        await db.transaction((tx) => finishBotRun(tx, lease, { status: 'stopped' }))
-      return
-    }
-    if (!sink || !isConversationBotRun(run)) throw new Error('会话运行缺少会话标识')
-    const input = await loadBotRunContext(db, run, config.BOT_ROOM_SYNC_LIMIT)
-    if (!input) {
-      await sink.finish(unavailable)
-      return
-    }
-    if (input.hasUnavailableSkillReference) {
-      await sink.finish({
-        ...unavailable,
+
+  let mcpSession: McpRuntimeSession | null = null
+
+  async function failRun(kind: BotRunFailureKind, message: string, turns = run.turns, usage?: unknown) {
+    const safeMsg = redactChatContent(message).slice(0, 500)
+    await updateSubagentStatusRow(services, run, { status: 'failed', failureMessage: safeMsg })
+    await db.transaction(async (tx) => {
+      await finishBotRun(tx, lease, {
         status: 'failed',
-        failureKind: 'tool_error',
-        failureMessage: '引用的技能已停用或版本不可用',
+        failureKind: kind,
+        failureMessage: safeMsg,
+        turns,
+        usage,
       })
+      if (run.run_mode === 'chat' || run.run_mode === 'routine_in_chat') {
+        const [chat] = await tx
+          .select({ generation: botChat.generation })
+          .from(botChat)
+          .where(eq(botChat.id, run.chat_id))
+        if (chat) {
+          await appendChatRow(tx, {
+            teamId: run.team_id,
+            chatId: run.chat_id,
+            generation: chat.generation,
+            kind: 'system_notice',
+            speakerKind: 'system',
+            runId: run.id,
+            body: { level: 'error', text: safeMsg },
+          })
+        }
+      }
+    })
+    deps.onFailure?.(run)
+  }
+
+  try {
+    // 1. 校验 Bot、会话、触发成员及模型连接仍然有效
+    const [[botRow], [chatRow], [triggerUser]] = await Promise.all([
+      db
+        .select()
+        .from(bot)
+        .where(and(eq(bot.id, run.bot_id), eq(bot.team_id, run.team_id), isNull(bot.deleted_at))),
+      db
+        .select()
+        .from(botChat)
+        .where(and(eq(botChat.id, run.chat_id), eq(botChat.team_id, run.team_id), isNull(botChat.deleted_at))),
+      db
+        .select({
+          id: authUser.id,
+          name: authUser.name,
+          email: authUser.email,
+          image: authUser.image,
+          status: teamMember.status,
+        })
+        .from(authUser)
+        .innerJoin(teamMember, and(eq(teamMember.user_id, authUser.id), eq(teamMember.team_id, run.team_id)))
+        .where(eq(authUser.id, run.trigger_user_id)),
+    ])
+
+    if (!botRow || botRow.status !== 'enabled') {
+      await failRun('model_unavailable', '智能体已停用或已删除，本次运行已取消。')
       return
     }
+    if (!chatRow || chatRow.archived_at !== null) {
+      await db.transaction((tx) => finishBotRun(tx, lease, { status: 'stopped', turns: run.turns }))
+      return
+    }
+    if (!triggerUser || triggerUser.status !== 'active') {
+      await db.transaction((tx) => finishBotRun(tx, lease, { status: 'stopped', turns: run.turns }))
+      return
+    }
+    if (!botRow.model_connection_id || !botRow.model_id) {
+      await failRun('model_unavailable', '该智能体尚未绑定可用模型。')
+      return
+    }
+
+    const [connection] = await db
+      .select({
+        id: botModelConnection.id,
+        providerId: botModelConnection.provider_id,
+        status: botModelConnection.status,
+      })
+      .from(botModelConnection)
+      .where(and(eq(botModelConnection.id, botRow.model_connection_id), eq(botModelConnection.team_id, run.team_id)))
+    if (!connection || connection.status !== 'active') {
+      await failRun('model_unavailable', '该智能体绑定的模型连接当前不可用。')
+      return
+    }
+
     const credentials = createPgCredentialStore({
       db,
-      cipher: options.cipher,
+      cipher,
       teamId: run.team_id,
-      connectionId: input.connectionId,
+      connectionId: connection.id,
     })
-    const memory = createPgMemoryStore(db, run, lease)
-    const directory = resolve(config.BOT_WORKSPACE_DIR, run.team_id, run.bot_id)
-    gateway = input.accessMode === 'sandbox' ? await createCliGateway(config.APP_ORIGIN) : undefined
-    const platformOrigin = gateway?.origin ?? config.APP_ORIGIN
-    const cliDirectory = fileURLToPath(new URL('../../../../../cli/dist/', import.meta.url))
-    const runToken = await issueBotRunToken(db, lease)
-    const tools = (
-      await localTools({
-        directory,
-        access: input.accessMode,
-        networkOrigin: platformOrigin,
-        readablePaths: [
-          cliDirectory,
-          resolve(cliDirectory, '../package.json'),
-          fileURLToPath(new URL('../../../../../../packages/api-client/dist/', import.meta.url)),
-          fileURLToPath(new URL('../../../../../../packages/api-client/package.json', import.meta.url)),
-        ],
-        environment: {
-          DEV_OPS_TOKEN: runToken,
-          DEV_OPS_SERVER: platformOrigin,
-          PATH: `${cliDirectory}:${dirname(process.execPath)}:/usr/bin:/bin`,
-        },
-      })
-    ).map((tool) => ({
-      ...tool,
-      /**
-       * 执行本地工具前重查租约，防止已经切换权限的旧运行继续启动工具。
-       * @param args 模型生成的工具参数。
-       * @param toolSignal 运行取消信号。
-       * @returns 本地执行结果；租约失效或已要求停止时返回失败。
-       */
-      async execute(args: unknown, toolSignal: AbortSignal) {
-        const state = await renewBotRunLease(db, lease, config.BOT_LEASE_TTL_SECONDS)
-        if (!state || state.stopRequested || toolSignal.aborted) {
-          cancellation.abort()
-          return { text: '运行已停止，请在新权限下重新发送消息', isError: true }
-        }
-        return tool.execute(args, toolSignal)
-      },
-    }))
-    const attachmentStorage = createStorageService({
-      db,
-      cipher: options.cipher,
-      config: { localDir: config.ATTACHMENT_STORAGE_DIR, probeTimeoutMs: config.STORAGE_PROBE_TIMEOUT_MS },
-    })
-    const settings: CompactBotSessionOptions = {
-      model: input.model,
-      workspace: { directory, access: input.accessMode },
-      skills: input.skills,
-      room: input.room,
-      mcp: { servers: await readBotMcpServers(db, options.cipher, run.team_id, run.bot_id), fetch: fetchBotMcp },
-      context: {
-        ...input.context,
-        layers: [
-          ...input.context.layers,
-          {
-            title: '本地工作目录',
-            body: `工作目录为 ${directory}。当前访问模式为 ${input.accessMode === 'full' ? '完全访问' : '沙盒，仅可访问工作目录中的文件'}。使用 read、write、edit、bash、grep、find、ls 或 powershell 处理本地文件。此目录保存本 Bot 的工作文件与下载资料；不得翻读执行主机其他目录（包括平台发布目录）。平台数据使用 devops CLI；项目代码通过平台 CLI 或接口获取到工作目录后读取。`,
-          },
-        ],
-      },
-      tools: [
-        createTodoTool(db, run, lease),
-        createConversationAttachmentTool(db, run, lease, attachmentStorage),
-        ...tools,
-        ...memoryTools(memory),
-        createSkillViewTool(db, run, lease, input.skillVersions),
-        ...auditBotWebTools(
-          db,
-          run,
-          lease,
-          webTools({
-            providerId: input.model.providerId,
-            credentials,
-            fetchPublicPage: fetchBotPublicPage,
-          }),
-          options.logCall,
-        ),
-      ],
-      limits: { timeoutMs: config.BOT_RUN_TIMEOUT_SECONDS * 1_000 },
-      ...(run.kind === 'compact' ? {} : { queue: createPgRunInputQueue(db, run, lease) }),
-      signal,
-      ports: {
-        credentials,
-        sink,
-        memory,
-        session: createPgSessionStore(db, run, lease, input.roomCursor),
-        api: { invoke: async () => ({ ok: false, code: 'BOT_API_FORBIDDEN' }) },
-      },
-    }
-    const resumed = run.resume_count > 0
-    const outcome = input.input
-      ? await options.execute({
-          ...settings,
-          input: resumed && (await hasSavedBotInput(db, run)) ? { kind: 'resume' } : { ...input.input, resumed },
-        })
-      : await (options.compact ?? compactBotSession)(settings)
-    if (!leaseIsValid) return
-    if (shutdown.aborted) await releaseInterruptedBotRun(db, lease, config.BOT_RESUME_LIMIT)
-    else await sink.finish(outcome)
-  } catch {
-    const currentLease = await renewBotRunLease(db, lease, config.BOT_LEASE_TTL_SECONDS)
-    if (!currentLease) return
-    if (currentLease.stopRequested) {
-      await db.transaction((tx) => finishBotRun(tx, lease, { status: 'stopped' }))
+    const models = (deps.createModels ?? createRuntimeModels)(credentials)
+    const model = models.getModel(connection.providerId, botRow.model_id)
+    if (!model) {
+      await failRun('model_unavailable', `执行服务中找不到模型 ${connection.providerId}/${botRow.model_id}。`)
       return
     }
-    options.onFailure(run)
-    // 写入轮次失败也要清除定时刷新。不能以丢失事件的运行结果标成功。
-    try {
-      await sink?.flush()
-    } catch {
-      cancellation.abort()
-    }
-    if (!leaseIsValid) return
-    if (shutdown.aborted) {
-      await releaseInterruptedBotRun(db, lease, config.BOT_RESUME_LIMIT)
-    } else {
+
+    // 2. 更新子代理或 Routine 开始横幅
+    if (run.run_mode === 'subagent') {
+      await updateSubagentStatusRow(services, run, { status: 'running' })
+    } else if (
+      (run.run_mode === 'routine_in_chat' || run.run_mode === 'routine_alongside') &&
+      run.turns === 0 &&
+      !run.pending_state
+    ) {
+      const snapshot = (run.config_snapshot ?? {}) as Record<string, unknown>
       await db.transaction((tx) =>
-        finishBotRun(tx, lease, {
-          status: 'failed',
-          failureKind: 'tool_error',
-          failureMessage: '运行处理失败，可重新运行任务',
+        appendChatRow(tx, {
+          teamId: run.team_id,
+          chatId: chatRow.id,
+          generation: chatRow.generation,
+          kind: 'routine_banner',
+          speakerKind: 'system',
+          runId: run.id,
+          body: {
+            routineId: run.routine_id,
+            routineName: typeof snapshot.routineName === 'string' ? snapshot.routineName : '自动化任务',
+            triggerKind: snapshot.triggerKind === 'event' ? 'event' : 'cron',
+            executionMode: run.run_mode === 'routine_alongside' ? 'alongside' : 'in_chat',
+            ...(typeof snapshot.eventSummary === 'string' ? { summary: snapshot.eventSummary } : {}),
+          },
         }),
       )
     }
+
+    // 3. 组装上下文、长期记忆、技能、白名单平台工具、核心工具与远程 MCP 工具
+    const [teamContextRes, essentialMemories, skills, mcpConfigs] = await Promise.all([
+      readTeamBotContext(db, run.team_id),
+      readEssentialMemories(db, { teamId: run.team_id, botId: botRow.id, userId: triggerUser.id }),
+      readRuntimeSkills(db, run.team_id, skillVersionsOf(run.config_snapshot) ?? []),
+      readBotMcpServers(db, cipher, run.team_id, botRow.id),
+    ])
+
+    mcpSession = await openMcpToolSession(mcpConfigs, fetchBotMcp, signal)
+    const mcpTools: BotRuntimeTool[] = mcpSession.tools.map((item) => ({
+      name: item.toolName,
+      domain: 'mcp',
+      risk: item.readOnly ? 'read' : 'write',
+      description: item.description,
+      parameters: item.parameters,
+      summarize: () => `调用 MCP 工具 ${item.serverName}/${item.remoteName}`,
+      execute: (args, callSignal) => item.execute(args, callSignal),
+    }))
+
+    const botActor: BotActor = {
+      user: {
+        id: triggerUser.id,
+        name: triggerUser.name,
+        email: triggerUser.email,
+      },
+      credential: 'bot',
+      teamId: run.team_id,
+      viaBotId: botRow.id,
+      runId: run.id,
+      leaseEpoch: run.lease_epoch,
+    }
+
+    const enabledDomains: BotPlatformDomain[] = Check(botEnabledDomainsSchema, botRow.enabled_domains)
+      ? botRow.enabled_domains
+      : []
+    const thinkingLevel = Check(botThinkingLevelSchema, botRow.thinking_level) ? botRow.thinking_level : 'medium'
+    const approvalMode = Check(botApprovalModeSchema, botRow.approval_mode) ? botRow.approval_mode : 'ask'
+    const memoryStore = createPgMemoryStore(db, run, lease)
+
+    const allTools: BotRuntimeTool[] = [
+      ...createPlatformTools(services, botActor, enabledDomains),
+      ...createCoreTools({
+        services,
+        botActor,
+        run,
+        chatKind: chatRow.kind === 'group' ? 'group' : 'dm',
+        chatGeneration: chatRow.generation,
+        memoryStore,
+        skills,
+      }),
+      ...mcpTools,
+    ]
+
+    // 4. 运行轻量 Agent Loop
+    const outcome = await runAgentLoop({
+      db,
+      models,
+      model,
+      run,
+      lease,
+      botInfo: {
+        id: botRow.id,
+        name: botRow.name,
+        responsibility: botRow.responsibility,
+        instructions: botRow.instructions,
+        thinkingLevel,
+        approvalMode,
+      },
+      chatInfo: {
+        id: chatRow.id,
+        kind: chatRow.kind === 'group' ? 'group' : 'dm',
+        name: chatRow.name,
+        instructions: chatRow.instructions,
+        generation: chatRow.generation,
+        compactionSummary: chatRow.compaction_summary,
+        compactedUpToSeq: chatRow.compacted_up_to_seq,
+      },
+      teamContext: teamContextRes.content,
+      essentialMemories,
+      skills,
+      tools: allTools,
+      approvalTtlMinutes: config.BOT_APPROVAL_TTL_MINUTES,
+      signal,
+      isStopRequested: () => stopRequested,
+    })
+
+    // 5. 终态收口与子代理/旁路任务摘要回报
+    if (outcome.status === 'waiting_approval') {
+      await updateSubagentStatusRow(services, run, { status: 'waiting_approval' })
+      return
+    }
+    if (outcome.status === 'stopped') {
+      await updateSubagentStatusRow(services, run, { status: 'stopped' })
+      await db.transaction((tx) =>
+        finishBotRun(tx, lease, { status: 'stopped', turns: outcome.turns, usage: outcome.usage }),
+      )
+      return
+    }
+    if (outcome.status === 'failed') {
+      await failRun(
+        outcome.failureKind ?? 'model_error',
+        outcome.failureMessage ?? '模型执行失败',
+        outcome.turns,
+        outcome.usage,
+      )
+      return
+    }
+
+    const summary = redactChatContent(outcome.finalText).slice(0, 4_000)
+    await updateSubagentStatusRow(services, run, { status: 'succeeded', summary })
+
+    await db.transaction(async (tx) => {
+      await finishBotRun(tx, lease, {
+        status: 'succeeded',
+        resultSummary: summary || null,
+        turns: outcome.turns,
+        usage: outcome.usage,
+      })
+      // 旁路定时任务在完成后以一条清爽助手摘要消息回报到会话中
+      if (run.run_mode === 'routine_alongside' && summary) {
+        await appendChatRow(tx, {
+          teamId: run.team_id,
+          chatId: chatRow.id,
+          generation: chatRow.generation,
+          kind: 'assistant_message',
+          speakerKind: 'bot',
+          speakerId: botRow.id,
+          runId: run.id,
+          body: { text: summary, status: 'done' },
+        })
+      }
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : '执行服务内部异常'
+    await failRun('model_error', message)
   } finally {
-    clearInterval(timer)
-    await heartbeat
-    await gateway?.close()
-    await revokeBotRunToken(db, lease)
+    clearInterval(heartbeat)
+    if (mcpSession) await mcpSession.close().catch(() => undefined)
   }
 }

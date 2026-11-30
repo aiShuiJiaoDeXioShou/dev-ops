@@ -1,5 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises'
-import type { CredentialOptions, CredentialStore, ModelCredential } from '@dev-ops/devops-bot'
+import type { AuthOperationOptions, Credential, CredentialStore } from '@earendil-works/pi-ai'
 import { and, eq, gt, isNull, or, sql } from 'drizzle-orm'
 import { drizzle } from 'drizzle-orm/node-postgres'
 import { Type } from 'typebox'
@@ -29,12 +29,11 @@ function parseSecret(text: string): unknown {
   try {
     return JSON.parse(text)
   } catch {
-    // JSON 解析异常可能截取输入原文，避免把密文或解密后的令牌带入异常。
     throw new Error('数据库中的 Bot 授权凭据格式不合法')
   }
 }
 
-function decodeOAuth(cipher: SecretCipher, serialized: string): ModelCredential {
+function decodeOAuth(cipher: SecretCipher, serialized: string): Credential {
   const secret = parseSecret(serialized)
   if (!Check(encryptedSecretSchema, secret)) throw new Error('数据库中的 Bot 授权密文格式不合法')
   const decoded = parseSecret(cipher.decrypt(secret))
@@ -43,14 +42,13 @@ function decodeOAuth(cipher: SecretCipher, serialized: string): ModelCredential 
 }
 
 /**
- * 创建只访问当前团队与当前模型连接的凭据端口。
+ * 创建只访问当前团队与当前模型连接的 pi-ai 凭据存储。
  * @param options 数据库、凭据加密器和连接归属。
  * @returns 读取、枚举与带版本写回的凭据端口；加密错误和并发冲突向上层传播。
  */
 export function createPgCredentialStore(options: ConnectionOptions): CredentialStore {
   const { db, cipher, teamId, connectionId } = options
   const key = `bot-credential:${connectionId}`
-
   const connectionScope = and(eq(botModelConnection.id, connectionId), eq(botModelConnection.team_id, teamId))
 
   async function readConnection(reader: CredentialDatabase, providerId?: string) {
@@ -70,7 +68,10 @@ export function createPgCredentialStore(options: ConnectionOptions): CredentialS
     return row
   }
 
-  async function readCredential(reader: CredentialDatabase, connection: Awaited<ReturnType<typeof readConnection>>) {
+  async function readCredential(
+    reader: CredentialDatabase,
+    connection: Awaited<ReturnType<typeof readConnection>>,
+  ): Promise<Credential | undefined> {
     if (!connection || connection.status !== 'active' || !cipher) return undefined
     if (connection.authType === 'oauth' && connection.oauthSecret) return decodeOAuth(cipher, connection.oauthSecret)
     if (connection.authType !== 'api_key' || !connection.credentialId) return undefined
@@ -99,7 +100,7 @@ export function createPgCredentialStore(options: ConnectionOptions): CredentialS
           or(isNull(credential.expires_at), gt(credential.expires_at, sql`clock_timestamp()`)),
         ),
       )
-    return secret && { type: 'api_key' as const, key: cipher.decrypt(secret) }
+    return secret ? { type: 'api_key', key: cipher.decrypt(secret) } : undefined
   }
 
   async function serialize<Result>(
@@ -111,7 +112,6 @@ export function createPgCredentialStore(options: ConnectionOptions): CredentialS
     lockSignal.throwIfAborted()
     const client = await db.$client.connect()
     try {
-      // 锁只保护同一连接的刷新回调，网络刷新期间不打开数据库事务。
       for (;;) {
         lockSignal.throwIfAborted()
         const result = await client.query<{ acquired: boolean }>(
@@ -123,21 +123,18 @@ export function createPgCredentialStore(options: ConnectionOptions): CredentialS
       }
       return await act(drizzle(client))
     } finally {
-      // 回收专用连接会释放会话级锁，异常时也不会把持锁连接放回连接池。
       client.release(true)
     }
   }
 
   return {
-    /** 读取当前提供方的执行凭据，停用、缺失或不匹配时返回 undefined。 */
-    async read(providerId: string, settings?: CredentialOptions) {
+    async read(providerId: string, settings?: AuthOperationOptions) {
       settings?.signal?.throwIfAborted()
       const result = await readCredential(db, await readConnection(db, providerId))
       settings?.signal?.throwIfAborted()
       return result
     },
-    /** 返回当前连接的可用凭据类型，结果仅包含公开元数据。 */
-    async list(settings?: CredentialOptions) {
+    async list(settings?: AuthOperationOptions) {
       settings?.signal?.throwIfAborted()
       const row = await readConnection(db)
       if (row?.status !== 'active') return []
@@ -145,7 +142,6 @@ export function createPgCredentialStore(options: ConnectionOptions): CredentialS
       if (row.authType === 'oauth' && row.oauthSecret) return [{ providerId: row.providerId, type: 'oauth' }]
       return []
     },
-    /** 串行刷新订阅凭据，只允许稳定版本写回。共享 API Key 由团队凭据库管理。 */
     async modify(providerId, update, settings) {
       return serialize(settings?.signal, async (locked) => {
         const row = await readConnection(locked, providerId)
@@ -173,7 +169,6 @@ export function createPgCredentialStore(options: ConnectionOptions): CredentialS
         return next
       })
     },
-    /** 串行移除当前连接的 OAuth 凭据并标记须重新登录。 */
     async delete(providerId, settings) {
       await serialize(settings?.signal, async (locked) => {
         const row = await readConnection(locked, providerId)

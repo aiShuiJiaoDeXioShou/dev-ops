@@ -1,53 +1,50 @@
-import type { RunBotSessionOptions } from '@dev-ops/devops-bot'
 import { and, eq, inArray } from 'drizzle-orm'
 import type { Database } from '../../../platform/database/client.ts'
 import { skillVersion } from '../../knowledge/knowledge.tables.ts'
-import { platformBotSkills } from '../bots.platform-skills/index.ts'
 import type { BotSkillVersion } from '../bots.skills.ts'
 import { redactChatContent } from './content.ts'
 
+export interface RuntimeSkillResource {
+  id: string
+  identifier: string
+  name: string
+  summary: string
+  body: string
+}
+
 /**
- * 将运行已固定的技能版本与平台内置技能组装成内存资源。
+ * 加载本次运行已锁定的团队技能正文资源，供系统提示词索引与 `read_skill` 按需展开。
  * @param db 执行服务数据库。
  * @param teamId 运行所在团队。
- * @param versions 初次领取时固定的团队技能版本。
- * @returns 技能简介和工作目录中会物化的正文，内置同名项优先。
+ * @param versions 入队时快照的技能版本清单。
+ * @returns 脱敏且限长的团队技能资源列表。
  */
 export async function readRuntimeSkills(
   db: Database,
   teamId: string,
   versions: readonly BotSkillVersion[],
-): Promise<NonNullable<RunBotSessionOptions['skills']>> {
+): Promise<RuntimeSkillResource[]> {
   const available = versions.filter(({ status }) => status === 'available')
   const ids = available.flatMap(({ versionId }) => (versionId ? [versionId] : []))
-  const rows = ids.length
-    ? await db
-        .select({ id: skillVersion.id, skillId: skillVersion.skill_id, body: skillVersion.content })
-        .from(skillVersion)
-        .where(and(eq(skillVersion.team_id, teamId), inArray(skillVersion.id, ids)))
-    : []
+  if (ids.length === 0) return []
+
+  const rows = await db
+    .select({ id: skillVersion.id, skillId: skillVersion.skill_id, body: skillVersion.content })
+    .from(skillVersion)
+    .where(and(eq(skillVersion.team_id, teamId), inArray(skillVersion.id, ids)))
   const byId = new Map(rows.map((row) => [row.id, row]))
-  const builtInIdentifiers = new Set(platformBotSkills.map(({ identifier }) => identifier))
-  return [
-    ...platformBotSkills.map((skill) => ({
-      id: skill.id,
-      name: skill.identifier,
-      description: skill.summary,
-      body: skill.content,
-      source: 'platform' as const,
-    })),
-    ...available.flatMap((skill) => {
-      const row = skill.versionId ? byId.get(skill.versionId) : undefined
-      if (!row || row.skillId !== skill.skillId || builtInIdentifiers.has(skill.identifier)) return []
-      return [
-        {
-          id: skill.skillId,
-          name: skill.identifier,
-          description: skill.summary,
-          body: redactChatContent(row.body).slice(0, 60000),
-          source: 'team' as const,
-        },
-      ]
-    }),
-  ]
+
+  return available.flatMap((item) => {
+    const row = item.versionId ? byId.get(item.versionId) : undefined
+    if (!row || row.skillId !== item.skillId) return []
+    return [
+      {
+        id: item.skillId,
+        identifier: item.identifier,
+        name: item.name,
+        summary: item.summary,
+        body: redactChatContent(row.body).slice(0, 60_000),
+      },
+    ]
+  })
 }

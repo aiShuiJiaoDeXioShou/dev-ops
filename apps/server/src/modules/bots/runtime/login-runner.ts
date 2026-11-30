@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { containsCredential, type loginProvider, type LoginEvent, type LoginPrompt } from '@dev-ops/devops-bot'
+import { containsCredential } from './content.ts'
+import type { BotProviderLogin, LoginEvent, LoginPrompt } from './model-catalog.ts'
 import { and, asc, eq, gt, inArray, isNull, lte, sql } from 'drizzle-orm'
 import { Type } from 'typebox'
 import { Check } from 'typebox/value'
@@ -10,7 +11,7 @@ import type { SecretCipher } from '../../configuration/configuration.crypto.ts'
 import { teamMember } from '../../identity/identity.tables.ts'
 import { botLoginSession, botModelConnection } from '../bots.tables.ts'
 
-export type BotProviderLogin = typeof loginProvider
+export type { BotProviderLogin }
 const liveStatuses = ['pending', 'waiting_user']
 const secretEnvelope = Type.Object({
   ciphertext: Type.String(),

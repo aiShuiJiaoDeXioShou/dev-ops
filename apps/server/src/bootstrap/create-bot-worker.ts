@@ -1,39 +1,62 @@
 import { randomUUID } from 'node:crypto'
-import { createDatabase } from '../platform/database/client.ts'
 import type { AppConfig } from '../platform/config/env.ts'
-import { claimBotRun, type BotRunRecord } from '../modules/bots/bots.run-queue.repository.ts'
-import { executeClaimedBotRun, type BotCompactor, type BotRunner } from '../modules/bots/runtime/execute-run.ts'
-import { createSecretCipher } from '../modules/configuration/configuration.crypto.ts'
 import {
   heartbeatBotModelCatalog,
   publishBotModelCatalog,
   type BotModelCatalogEntry,
 } from '../modules/bots/bots.catalog.ts'
-import { enqueueBotMemoryJobs } from '../modules/bots/bots.memory-jobs.ts'
+import { createBotChatsService } from '../modules/bots/bots.chat.service.ts'
+import { createBotRoutinesService } from '../modules/bots/bots.routines.service.ts'
+import { claimBotRun, type BotRunRecord } from '../modules/bots/bots.run-queue.repository.ts'
+import { executeClaimedBotRun, type ModelsFactory } from '../modules/bots/runtime/execute-run.ts'
 import { runPendingBotLogin, type BotProviderLogin } from '../modules/bots/runtime/login-runner.ts'
-import type { BotCallLog } from '../modules/bots/runtime/tool-call-log.ts'
+import { listModelCatalog, loginProvider } from '../modules/bots/runtime/model-catalog.ts'
+import { enqueueDueBotRoutines } from '../modules/bots/runtime/routine-scheduler.ts'
+import type { BotRuntimeServices } from '../modules/bots/runtime/tool-types.ts'
+import { createSecretCipher } from '../modules/configuration/configuration.crypto.ts'
+import { createServices } from './create-services.ts'
 
 type Log = (level: 'info' | 'error', message: string, context?: Record<string, unknown>) => void
 const POLL_INTERVAL_MS = 1_000
 const CATALOG_HEARTBEAT_INTERVAL_MS = 30_000
 
+export interface CreateBotWorkerOptions {
+  catalog?: readonly BotModelCatalogEntry[]
+  login?: BotProviderLogin
+  /** 测试可注入带 fauxProvider 的模型集合工厂，完全离线验证 Agent Loop。 */
+  createModels?: ModelsFactory
+}
+
 /**
- * 组装 Bot 执行服务的轮询、并发和关闭生命周期。
+ * 组装云端 GrokBot 执行服务：直接持有一套平台领域服务实例（无内部 HTTP loopback），
+ * 周期领取对话/子代理/审批恢复运行、处理 OAuth 登录、触发到期 Cron Routine 并维持模型目录心跳。
  * @param config 已校验的进程配置。
- * @param execute 共享库运行函数，测试可注入库的 faux 实现。
- * @param log 结构化日志函数，传入运行标识而不传入模型内容和异常原文。
- * @param options 执行服务在启动时报告的模型目录和订阅登录入口。
- * @returns 启动、单批领取和关闭函数；调用方负责在终止时关闭服务。
+ * @param log 结构化日志函数，不输出模型正文或凭据。
+ * @param options 模型目录、订阅登录入口与可选模型集合工厂。
+ * @returns 启动、单轮领取、单轮定时调度和关闭函数。
  */
-export function createBotWorker(
-  config: AppConfig,
-  execute: BotRunner,
-  log: Log,
-  options: { catalog?: readonly BotModelCatalogEntry[]; login?: BotProviderLogin; compact?: BotCompactor } = {},
-) {
-  const database = createDatabase(config, (code) => log('error', 'Bot 数据库空闲连接异常', { code }))
-  const db = database.db
-  const logCall = (event: BotCallLog) => log('info', 'Bot 工具调用已记录', event)
+export function createBotWorker(config: AppConfig, log: Log, options: CreateBotWorkerOptions = {}) {
+  const catalog = options.catalog === undefined ? listModelCatalog() : options.catalog
+  const login = options.login === undefined ? loginProvider : options.login
+  const services = createServices(config, (code) => log('error', 'Bot 数据库空闲连接异常', { code }), {
+    log: (message, context) => log('info', message, context),
+  })
+  const db = services.database.db
+  const botChats = createBotChatsService(db, services.attachments.getPolicy())
+  const botRoutines = createBotRoutinesService(db, botChats)
+  const runtimeServices: BotRuntimeServices = {
+    db,
+    projects: services.projects,
+    requirements: services.requirements,
+    bugs: services.bugs,
+    code: services.code,
+    pipeline: services.pipeline,
+    delivery: services.delivery,
+    knowledge: services.knowledge,
+    storage: services.storage,
+    routines: botRoutines,
+  }
+
   const owner = randomUUID()
   const cipher = config.GIT_CREDENTIAL_ENCRYPTION_KEY ? createSecretCipher(config.GIT_CREDENTIAL_ENCRYPTION_KEY) : null
   const shutdown = new AbortController()
@@ -48,12 +71,14 @@ export function createBotWorker(
       runId: run.id,
       botId: run.bot_id,
       teamId: run.team_id,
-      conversationId: run.conversation_id,
+      chatId: run.chat_id,
+      runMode: run.run_mode,
     })
+
   let timer: NodeJS.Timeout | undefined
   let catalogTimer: NodeJS.Timeout | undefined
-  let memoryTimer: NodeJS.Timeout | undefined
-  let memoryJob: Promise<void> | undefined
+  let routineTimer: NodeJS.Timeout | undefined
+  let routineJob: Promise<void> | undefined
   let catalogHeartbeat: Promise<void> | undefined
   let loginJob: Promise<void> | undefined
   let polling: Promise<void> | undefined
@@ -67,10 +92,11 @@ export function createBotWorker(
         runId: run.id,
         teamId: run.team_id,
         botId: run.bot_id,
-        conversationId: run.conversation_id,
+        chatId: run.chat_id,
+        runMode: run.run_mode,
       })
       const running = executeClaimedBotRun(
-        { config, db, cipher, execute, compact: options.compact, onFailure, logCall },
+        { config, services: runtimeServices, cipher, createModels: options.createModels, onFailure },
         run,
         shutdown.signal,
       )
@@ -92,8 +118,8 @@ export function createBotWorker(
   }
 
   function pollLogin() {
-    if (loginJob || shutdown.signal.aborted || !options.login || !cipher) return
-    loginJob = runPendingBotLogin(db, owner, options.login, cipher, shutdown.signal)
+    if (loginJob || shutdown.signal.aborted || !login || !cipher) return
+    loginJob = runPendingBotLogin(db, owner, login, cipher, shutdown.signal)
       .then(() => undefined)
       .catch(() => log('error', 'Bot 订阅登录领取或持久化失败', { workerId: owner }))
       .finally(() => {
@@ -101,14 +127,20 @@ export function createBotWorker(
       })
   }
 
-  function scheduleMemories() {
-    if (memoryJob || shutdown.signal.aborted) return
-    memoryJob = enqueueBotMemoryJobs(db)
-      .then(() => undefined)
-      .catch(() => log('error', '未能安排 Bot 记忆整理', {}))
-      .finally(() => {
-        memoryJob = undefined
+  async function pollRoutinesOnce() {
+    if (routineJob || shutdown.signal.aborted) return
+    routineJob = enqueueDueBotRoutines(db)
+      .then((ids) => {
+        if (ids.length > 0) {
+          log('info', '到期 Cron 自动化任务已入队', { count: ids.length })
+          void pollOnce()
+        }
       })
+      .catch(() => log('error', 'Bot 定时自动化任务调度失败', { workerId: owner }))
+      .finally(() => {
+        routineJob = undefined
+      })
+    await routineJob
   }
 
   function reportOnline() {
@@ -121,35 +153,40 @@ export function createBotWorker(
   }
 
   return {
-    /** 验证连接并开启轮询。数据库不可用时拒绝启动。 */
+    /** 验证连接、上报模型目录并开启运行/登录/Cron 调度轮询。 */
     async start() {
-      await database.check()
+      await services.database.check()
       if (shutdown.signal.aborted || timer) return
-      if (options.catalog) {
-        await publishBotModelCatalog(db, options.catalog)
+      if (catalog.length > 0) {
+        await publishBotModelCatalog(db, catalog)
         catalogTimer = setInterval(reportOnline, CATALOG_HEARTBEAT_INTERVAL_MS)
       }
       timer = setInterval(() => {
         void pollOnce()
         pollLogin()
       }, POLL_INTERVAL_MS)
-      memoryTimer = setInterval(scheduleMemories, config.BOT_MEMORY_CONSOLIDATION_INTERVAL_MINUTES * 60_000)
+      routineTimer = setInterval(() => {
+        void pollRoutinesOnce()
+      }, config.BOT_ROUTINE_POLL_SECONDS * 1_000)
       pollLogin()
+      await pollRoutinesOnce()
       await pollOnce()
-      log('info', 'Bot 执行服务已启动', { workerId: owner, ...limits })
+      log('info', '云端 GrokBot 执行服务已启动', { workerId: owner, ...limits })
     },
-    /** 立即领取当前可执行的运行，主要用于测试或本地排查。 */
+    /** 立即领取当前可执行运行，主要用于测试与运维排查。 */
     pollOnce,
-    /** 停止领取，取消活跃模型调用并关闭连接池；重复调用等待同一次关闭。 */
+    /** 立即扫描一次到期 Cron 自动化任务。 */
+    pollRoutinesOnce,
+    /** 等待当前活跃运行收口并关闭数据库连接。 */
     async close() {
       closing ??= (async () => {
         shutdown.abort()
         if (timer) clearInterval(timer)
         if (catalogTimer) clearInterval(catalogTimer)
-        if (memoryTimer) clearInterval(memoryTimer)
+        if (routineTimer) clearInterval(routineTimer)
         await polling
-        await Promise.all([...active, loginJob, catalogHeartbeat, memoryJob])
-        await database.close()
+        await Promise.all([...active, loginJob, catalogHeartbeat, routineJob])
+        await services.close()
       })()
       await closing
     },
