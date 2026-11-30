@@ -19,7 +19,18 @@ import { teamAuditColumns } from '../../platform/database/team-audit-columns.ts'
 /** 全局模型目录使用零值 UUID 作为团队归属。 */
 export const GLOBAL_BOT_CATALOG_TEAM_ID = '00000000-0000-0000-0000-000000000000'
 
-/** 团队 Bot 的配置及版本。 */
+/** Bot 默认开放的全部 DevOps 平台业务域白名单。 */
+export const DEFAULT_BOT_ENABLED_DOMAINS = [
+  'projects',
+  'requirements',
+  'bugs',
+  'code',
+  'pipeline',
+  'delivery',
+  'knowledge',
+] as const
+
+/** 团队 Bot 的配置、授权业务域与软删除状态。 */
 export const bot = appSchema.table(
   'bot',
   {
@@ -31,17 +42,33 @@ export const bot = appSchema.table(
     owner_user_id: uuid('owner_user_id').notNull(),
     model_connection_id: uuid('model_connection_id'),
     model_id: text('model_id'),
-    access_mode: text('access_mode').notNull().default('sandbox'),
+    thinking_level: text('thinking_level').notNull().default('medium'),
+    approval_mode: text('approval_mode').notNull().default('ask'),
+    enabled_domains: jsonb('enabled_domains')
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'["projects","requirements","bugs","code","pipeline","delivery","knowledge"]'::jsonb`),
     status: text('status').notNull().default('enabled'),
     config_version: integer('config_version').notNull().default(1),
+    deleted_at: timestamp('deleted_at', { withTimezone: true, mode: 'date' }),
     created_by: uuid('created_by').notNull(),
   },
   (table) => [
     primaryKey({ name: 'pk_bot_id', columns: [table.id] }),
-    unique('uk_bot_team_name').on(table.team_id, table.name),
+    uniqueIndex('uk_bot_team_name_active')
+      .on(table.team_id, table.name)
+      .where(sql`${table.deleted_at} is null`),
     index('idx_bot_team_owner').on(table.team_id, table.owner_user_id),
+    index('idx_bot_team_active')
+      .on(table.team_id, table.created_at)
+      .where(sql`${table.deleted_at} is null`),
     check('ck_bot_status', sql`${table.status} in ('enabled', 'disabled')`),
-    check('ck_bot_access_mode', sql`${table.access_mode} in ('sandbox', 'full')`),
+    check(
+      'ck_bot_thinking_level',
+      sql`${table.thinking_level} in ('off', 'minimal', 'low', 'medium', 'high', 'xhigh')`,
+    ),
+    check('ck_bot_approval_mode', sql`${table.approval_mode} in ('ask', 'never')`),
+    check('ck_bot_enabled_domains', sql`jsonb_typeof(${table.enabled_domains}) = 'array'`),
     check('ck_bot_model_pair', sql`(${table.model_connection_id} is null) = (${table.model_id} is null)`),
     check('ck_bot_config_version', sql`${table.config_version} >= 1`),
   ],
@@ -143,25 +170,23 @@ export const botModelCatalog = appSchema.table(
   ],
 )
 
-/** 单次执行及领取代次、配置快照、终态与用量。 */
+/** 单次云端 GrokBot 运行，支持对话、非阻塞审批暂停/恢复、隐藏子代理与定时任务。 */
 export const botRun = appSchema.table(
   'bot_run',
   {
     ...teamAuditColumns(),
-    conversation_id: uuid('conversation_id'),
-    task_id: uuid('task_id'),
+    chat_id: uuid('chat_id').notNull(),
     bot_id: uuid('bot_id').notNull(),
     trigger_user_id: uuid('trigger_user_id').notNull(),
-    trigger_message_id: uuid('trigger_message_id'),
-    input_version: integer('input_version').notNull(),
-    kind: text('kind').notNull().default('reply'),
-    relay_id: uuid('relay_id'),
-    relay_role: text('relay_role'),
-    hop: integer('hop'),
-    resume_count: integer('resume_count').notNull().default(0),
-    is_skipped: boolean('is_skipped').notNull().default(false),
-    relay_mentions: jsonb('relay_mentions'),
+    trigger_row_id: uuid('trigger_row_id'),
+    parent_run_id: uuid('parent_run_id'),
+    subagent_label: varchar('subagent_label', { length: 80 }),
+    subagent_goal: text('subagent_goal'),
+    routine_id: uuid('routine_id'),
+    run_mode: text('run_mode').notNull().default('chat'),
     status: text('status').notNull().default('queued'),
+    pending_state: jsonb('pending_state'),
+    result_summary: text('result_summary'),
     failure_kind: text('failure_kind'),
     failure_message: text('failure_message'),
     config_snapshot: jsonb('config_snapshot')
@@ -170,6 +195,7 @@ export const botRun = appSchema.table(
     lease_owner: text('lease_owner'),
     lease_until: timestamp('lease_until', { withTimezone: true, mode: 'date' }),
     lease_epoch: integer('lease_epoch').notNull().default(0),
+    resume_count: integer('resume_count').notNull().default(0),
     stop_requested: boolean('stop_requested').notNull().default(false),
     turns: integer('turns').notNull().default(0),
     usage: jsonb('usage'),
@@ -178,77 +204,38 @@ export const botRun = appSchema.table(
   },
   (table) => [
     primaryKey({ name: 'pk_bot_run_id', columns: [table.id] }),
-    uniqueIndex('uk_bot_run_conversation_running')
-      .on(table.conversation_id)
-      .where(sql`${table.conversation_id} is not null and ${table.status} = 'running'`),
-    uniqueIndex('uk_bot_run_bot_consolidation_running')
-      .on(table.bot_id)
-      .where(sql`${table.kind} = 'memory_consolidation' and ${table.status} = 'running'`),
+    // 仅前台对话和主会话定时任务占用 (chat_id, bot_id) 并发槽；等待审批、子代理与旁路任务不阻塞会话。
+    uniqueIndex('uk_bot_run_chat_bot_running')
+      .on(table.chat_id, table.bot_id)
+      .where(sql`${table.status} = 'running' and ${table.run_mode} in ('chat', 'routine_in_chat')`),
     index('idx_bot_run_queue').on(table.status, table.created_at, table.id),
+    index('idx_bot_run_chat').on(table.chat_id, table.created_at),
+    index('idx_bot_run_parent').on(table.parent_run_id, table.status),
     index('idx_bot_run_team_status').on(table.team_id, table.status),
-    index('idx_bot_run_task').on(table.task_id, table.created_at),
-    index('idx_bot_run_relay').on(table.relay_id, table.status),
     index('idx_bot_run_leased')
       .on(table.lease_until)
       .where(sql`${table.status} = 'running'`),
-    check('ck_bot_run_status', sql`${table.status} in ('queued', 'running', 'succeeded', 'failed', 'stopped')`),
+    check('ck_bot_run_mode', sql`${table.run_mode} in ('chat', 'subagent', 'routine_in_chat', 'routine_alongside')`),
+    check(
+      'ck_bot_run_status',
+      sql`${table.status} in ('queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'stopped')`,
+    ),
     check(
       'ck_bot_run_failure',
       sql`
     (${table.status} = 'failed') = (${table.failure_kind} is not null)
     and (${table.failure_kind} is null or ${table.failure_kind} in
       ('model_error', 'model_quota', 'timeout', 'turn_limit', 'execution_interrupted', 'model_unavailable', 'tool_error',
-       'budget_exhausted', 'session_unavailable', 'context_overflow'))
+       'budget_exhausted', 'context_overflow'))
   `,
     ),
-    check(
-      'ck_bot_run_counters',
-      sql`${table.input_version} >= 0 and ${table.lease_epoch} >= 0 and ${table.turns} >= 0`,
-    ),
-    check('ck_bot_run_kind', sql`${table.kind} in ('reply', 'task', 'compact', 'memory_consolidation')`),
-    check(
-      'ck_bot_run_conversation',
-      sql`(${table.kind} = 'memory_consolidation') = (${table.conversation_id} is null)`,
-    ),
+    check('ck_bot_run_counters', sql`${table.lease_epoch} >= 0 and ${table.turns} >= 0`),
     check('ck_bot_run_resume_count', sql`${table.resume_count} between 0 and 2`),
-    check('ck_bot_run_relay_role', sql`${table.relay_role} in ('leader', 'mention', 'all', 'relay')`),
+    check('ck_bot_run_subagent', sql`(${table.run_mode} = 'subagent') = (${table.parent_run_id} is not null)`),
   ],
 )
 
-/** 脱敏的工具调用记录，可按幂等键识别重试。 */
-export const botApiCall = appSchema.table(
-  'bot_api_call',
-  {
-    ...teamAuditColumns(),
-    run_id: uuid('run_id').notNull(),
-    kind: text('kind').notNull(),
-    method: text('method'),
-    target: text('target').notNull(),
-    idempotency_key: text('idempotency_key'),
-    input_summary: text('input_summary').notNull(),
-    status: text('status').notNull(),
-    result_code: text('result_code'),
-    result_ref: jsonb('result_ref'),
-  },
-  (table) => [
-    primaryKey({ name: 'pk_bot_api_call_id', columns: [table.id] }),
-    unique('uk_bot_api_call_idem').on(table.run_id, table.idempotency_key),
-    check(
-      'ck_bot_api_call_kind',
-      sql`${table.kind} in ('platform_api', 'web_search', 'web_fetch', 'memory', 'task_result')`,
-    ),
-    check('ck_bot_api_call_status', sql`${table.status} in ('succeeded', 'failed', 'rejected', 'unknown')`),
-    check(
-      'ck_bot_api_call_method',
-      sql`
-    (${table.kind} = 'platform_api' and ${table.method} is not null and ${table.method} in ('GET', 'POST'))
-    or (${table.kind} <> 'platform_api' and ${table.method} is null)
-  `,
-    ),
-  ],
-)
-
-/** 按 Bot 或成员归属隔离的长期记忆。 */
+/** 按 Bot 或成员归属隔离的长期记忆（由对话工具和人工页面共同维护）。 */
 export const botMemory = appSchema.table(
   'bot_memory',
   {
@@ -259,10 +246,8 @@ export const botMemory = appSchema.table(
     content: varchar('content', { length: 2000 }).notNull(),
     normalized_content: text('normalized_content').notNull(),
     essential: boolean('essential').notNull().default(false),
-    source_conversation_id: uuid('source_conversation_id'),
+    source_chat_id: uuid('source_chat_id'),
     source_user_id: uuid('source_user_id').notNull(),
-    source_kind: text('source_kind').notNull().default('conversation'),
-    source_detail: jsonb('source_detail'),
     updated_by_kind: text('updated_by_kind').notNull(),
   },
   (table) => [
@@ -282,25 +267,5 @@ export const botMemory = appSchema.table(
   `,
     ),
     check('ck_bot_memory_updater', sql`${table.updated_by_kind} in ('bot', 'user')`),
-    check('ck_bot_memory_source', sql`${table.source_kind} in ('conversation', 'consolidation')`),
-  ],
-)
-
-/** 运行级凭据仅存哈希，实时有效性同时受运行租约控制。 */
-export const botRunToken = appSchema.table(
-  'bot_run_token',
-  {
-    ...teamAuditColumns(),
-    run_id: uuid('run_id').notNull(),
-    bot_id: uuid('bot_id').notNull(),
-    user_id: uuid('user_id').notNull(),
-    lease_epoch: integer('lease_epoch').notNull(),
-    token_hash: text('token_hash').notNull(),
-    revoked_at: timestamp('revoked_at', { withTimezone: true }),
-  },
-  (table) => [
-    primaryKey({ name: 'pk_bot_run_token_id', columns: [table.id] }),
-    unique('uk_bot_run_token_hash').on(table.token_hash),
-    index('idx_bot_run_token_run_epoch').on(table.run_id, table.lease_epoch),
   ],
 )

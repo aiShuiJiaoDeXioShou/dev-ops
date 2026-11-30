@@ -12,20 +12,15 @@ export {
   personalAccessToken,
 } from '../modules/identity/identity.tables.ts'
 export { comment, activity } from '../modules/collaboration/collaboration.tables.ts'
-export { botSession, botSessionEntry, botRunInput } from '../modules/bots/bots.session.tables.ts'
 export {
   teamBotContext,
   botPromptTemplate,
   botMcpServer,
   teamBotBudget,
   botUsageDaily,
-  botMemoryCursor,
 } from '../modules/bots/bots.platform.tables.ts'
-export { botRoomRelay, botConversationBotSetting } from '../modules/collaboration/bot-relay.tables.ts'
 export {
   bot,
-  botApiCall,
-  botRunToken,
   botLoginSession,
   botMemory,
   botModelCatalog,
@@ -34,21 +29,14 @@ export {
   botSkill,
 } from '../modules/bots/bots.tables.ts'
 export {
-  botConversation,
-  botConversationMember,
-  botEvent,
-  botMessage,
-  botMessageFeedback,
-  workTag,
-  workTagLink,
-} from '../modules/collaboration/bot-conversations.tables.ts'
-export {
-  botTask,
-  botTaskHandoff,
-  botTaskInput,
-  botTaskResult,
-  botTaskReview,
-} from '../modules/tasks/bot-tasks.tables.ts'
+  botChatRowUpdatedSeq,
+  botChat,
+  botChatMember,
+  botChatRow,
+  botApproval,
+  botToolPolicy,
+  botRoutine,
+} from '../modules/bots/bots.chat.tables.ts'
 export { storageBucket, storageBucketEvent } from '../modules/storage/storage.tables.ts'
 export { attachment } from '../modules/attachments/attachments.tables.ts'
 export { project, projectService, projectServiceRepository } from '../modules/projects/projects.tables.ts'

@@ -8,7 +8,6 @@ import {
   numeric,
   primaryKey,
   text,
-  timestamp,
   unique,
   uuid,
   varchar,
@@ -119,26 +118,6 @@ export const botUsageDaily = appSchema.table(
     check(
       'ck_bot_usage_daily_counts',
       sql`${table.input_tokens} >= 0 and ${table.output_tokens} >= 0 and ${table.cache_read_tokens} >= 0 and ${table.cache_write_tokens} >= 0 and ${table.cost_usd} >= 0 and ${table.unknown_cost_runs} >= 0`,
-    ),
-  ],
-)
-
-/** Bot 定时记忆整理的位置和上次运行结果。 */
-export const botMemoryCursor = appSchema.table(
-  'bot_memory_cursor',
-  {
-    ...teamAuditColumns(),
-    bot_id: uuid('bot_id').notNull(),
-    processed_until: timestamp('processed_until', { withTimezone: true, mode: 'date' }).notNull(),
-    last_run_id: uuid('last_run_id'),
-    last_result: text('last_result'),
-  },
-  (table) => [
-    primaryKey({ name: 'pk_bot_memory_cursor_id', columns: [table.id] }),
-    unique('uk_bot_memory_cursor_bot').on(table.bot_id),
-    check(
-      'ck_bot_memory_cursor_result',
-      sql`${table.last_result} in ('applied', 'no_change', 'skipped_budget', 'skipped_model', 'failed')`,
     ),
   ],
 )
