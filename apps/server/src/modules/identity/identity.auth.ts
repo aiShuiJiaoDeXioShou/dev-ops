@@ -86,6 +86,7 @@ export function createIdentityAuth(db: Database, config: AppConfig, mailer?: Aut
       enabled: true,
       minPasswordLength: 8,
       maxPasswordLength: 128,
+      revokeSessionsOnPasswordReset: true,
       // 忘记密码：由平台 SMTP 发送重置链接；邮件发送失败时让认证库返回明确错误，不伪造成功。
       sendResetPassword: async ({ user, token }) => {
         if (!mailer) throw new Error('邮件服务未配置，无法发送重置密码邮件')

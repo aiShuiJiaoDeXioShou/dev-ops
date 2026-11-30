@@ -15,6 +15,7 @@ import { registerCodeCommands } from './commands/code.ts'
 import { registerRequirementCommands } from './commands/requirement.ts'
 import { registerBugCommands } from './commands/bug.ts'
 import { registerToolCommands } from './commands/tool.ts'
+import { registerUserCommands } from './commands/user.ts'
 import { registerWorkCommands } from './commands/work.ts'
 import type { CliContext } from './lib/context.ts'
 import { CliError, reportError } from './lib/errors.ts'
@@ -47,6 +48,7 @@ function createProgram(context: CliContext): Command {
   registerSystemCommands(program, context)
   registerProjectCommands(program, context)
   registerTeamCommands(program, context)
+  registerUserCommands(program, context)
   registerGitCommands(program, context)
   registerCodeCommands(program, context)
   registerRequirementCommands(program, context)

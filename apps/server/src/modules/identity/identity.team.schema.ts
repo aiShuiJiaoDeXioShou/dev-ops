@@ -72,6 +72,21 @@ export const createTeamResponseSchema = apiResponseSchema(
   }),
 )
 
+export const resetUserPasswordBodySchema = Type.Object(
+  {
+    email: Type.String({ minLength: 3, maxLength: 320 }),
+    newPassword: Type.String({ minLength: 8, maxLength: 128 }),
+  },
+  { additionalProperties: false },
+)
+const resetUserPasswordResultSchema = Type.Object({
+  userId: uuidSchema,
+  email: Type.String(),
+  name: Type.String(),
+  revokedSessionCount: Type.Integer({ minimum: 0 }),
+})
+export const resetUserPasswordResponseSchema = apiResponseSchema(resetUserPasswordResultSchema)
+
 export const inviteMemberBodySchema = Type.Object(
   {
     email: Type.String({ minLength: 3, maxLength: 320 }),
@@ -112,6 +127,7 @@ export const tokenParamsSchema = Type.Object({ token: Type.String({ minLength: 1
 export const invitationQuerySchema = Type.Object({ status: Type.Optional(Type.String({ maxLength: 20 })) })
 
 export type CreateTeamBody = Static<typeof createTeamBodySchema>
+export type ResetUserPasswordBody = Static<typeof resetUserPasswordBodySchema>
 export type InviteMemberBody = Static<typeof inviteMemberBodySchema>
 export type MemberUpdateBody = Static<typeof memberUpdateBodySchema>
 export type AcceptInvitationBody = Static<typeof acceptInvitationBodySchema>

@@ -255,4 +255,43 @@ test('团队邀请、开通、角色与最后管理员保护通过真实 HTTP �
   assert.equal(crossTeam.statusCode, 200)
   assert.equal(crossTeam.json().success, false)
   assert.equal(crossTeam.json().code, 'FORBIDDEN')
+
+  // 平台管理员重置用户密码：普通成员调用被拒绝，root 重置后旧会话失效且新密码可登录。
+  const nonRootReset = await app.inject({
+    method: 'POST',
+    url: '/api/v1/platform/users/reset-password',
+    payload: { email: devEmail, newPassword: 'root-reset-789' },
+    headers: { cookie: adminCookie, origin: config.APP_ORIGIN },
+  })
+  assert.equal(nonRootReset.statusCode, 200)
+  assert.equal(nonRootReset.json().success, false)
+  assert.equal(nonRootReset.json().code, 'FORBIDDEN')
+
+  const rootReset = await app.inject({
+    method: 'POST',
+    url: '/api/v1/platform/users/reset-password',
+    payload: { email: devEmail.toUpperCase(), newPassword: 'root-reset-789' },
+    headers: { cookie: rootCookie, origin: config.APP_ORIGIN },
+  })
+  assert.equal(rootReset.statusCode, 200, rootReset.body)
+  assert.equal(rootReset.json().success, true)
+  assert.equal(rootReset.json().data.email, devEmail)
+  assert.ok(rootReset.json().data.revokedSessionCount >= 1)
+
+  const staleSession = await app.inject({
+    method: 'GET',
+    url: '/api/v1/me/teams',
+    headers: { cookie: devCookie },
+  })
+  assert.equal(staleSession.statusCode, 200)
+  assert.equal(staleSession.json().code, 'UNAUTHENTICATED')
+
+  const loginAfterRootReset = await app.inject({
+    method: 'POST',
+    url: '/api/v1/auth/sign-in/email',
+    payload: { email: devEmail, password: 'root-reset-789' },
+    headers: { origin: config.APP_ORIGIN },
+  })
+  assert.equal(loginAfterRootReset.statusCode, 200, loginAfterRootReset.body)
+  assert.equal(loginAfterRootReset.json().user.email, devEmail)
 })
