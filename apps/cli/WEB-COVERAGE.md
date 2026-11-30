@@ -48,45 +48,39 @@
 | `devops attachment upload`           | 上传临时附件并返回可绑定的附件 ID                                |
 | `devops attachment download`         | 校验摘要后下载附件                                               |
 | `devops attachment remove`           | 删除附件                                                         |
-| `devops conversation list`           | 列出当前团队可见会话                                             |
-| `devops conversation get`            | 读取会话详情                                                     |
-| `devops conversation create`         | 创建私聊或群聊                                                   |
-| `devops conversation update`         | 更新群聊名称、职责或指令                                         |
-| `devops conversation member add`     | 添加群聊成员                                                     |
-| `devops conversation member remove`  | 移除群聊成员                                                     |
-| `devops conversation settings`       | 设置会话内模型与思考等级                                         |
-| `devops conversation compact`        | 手动压缩会话上下文                                               |
-| `devops conversation stop`           | 停止智能体运行                                                   |
-| `devops conversation relay continue` | 继续暂停的接力                                                   |
-| `devops conversation relay end`      | 结束接力                                                         |
-| `devops conversation relay stop`     | 停止接力及当前运行                                               |
-| `devops conversation messages`       | 按游标查询会话消息                                               |
-| `devops conversation send`           | 发送消息，支持提及、提示模板和运行中追加                         |
-| `devops conversation edit-resend`    | 编辑私聊中的消息并重新生成                                       |
-| `devops conversation feedback`       | 提交回复评价                                                     |
-| `devops conversation switch-branch`  | 切换消息分支                                                     |
-| `devops conversation fork`           | 从现有消息派生一个会话                                           |
-| `devops conversation usage`          | 读取当前会话累计用量与费用                                       |
-| `devops conversation queued-inputs`  | 列出本人尚未投递的排队消息                                       |
-| `devops conversation withdraw-input` | 撤回本人尚未投递的消息并返回原稿                                 |
-| `devops conversation events`         | 查询或跟踪会话事件和运行轨迹                                     |
-| `devops task inbox`                  | 查询当前团队等你回复的会话                                       |
-| `devops task get`                    | 只读查询历史任务、运行和验收详情                                 |
-| `devops task list`                   | 只读列出历史会话任务                                             |
-| `devops work-tag list`               | 列出团队工作标签                                                 |
-| `devops work-tag create`             | 创建团队工作标签                                                 |
-| `devops work-tag rename`             | 重命名工作标签                                                   |
-| `devops work-tag remove`             | 删除工作标签及其关联                                             |
-| `devops work-tag link`               | 为事项添加标签                                                   |
-| `devops work-tag unlink`             | 解除事项标签关联                                                 |
+| `devops chat list`                   | 列出当前团队可见的智能体私聊与群聊                               |
+| `devops chat dm`                     | 打开或创建与指定智能体的唯一私聊                                 |
+| `devops chat create-group`           | 创建多成员多智能体群聊                                           |
+| `devops chat get`                    | 读取会话详情、成员与活跃运行                                     |
+| `devops chat update`                 | 更新群聊名称、说明或默认负责人 Bot                               |
+| `devops chat member add`             | 添加群聊成员或智能体                                             |
+| `devops chat member remove`          | 移出群聊成员或智能体                                             |
+| `devops chat new-context`            | 开启新上下文并插入分割线                                         |
+| `devops chat archive`                | 归档群聊                                                         |
+| `devops chat unarchive`              | 恢复已归档群聊                                                   |
+| `devops chat remove`                 | 软删除群聊                                                       |
+| `devops chat rows`                   | 分页或增量读取/持续跟踪会话记录行                                |
+| `devops chat send`                   | 向会话发送消息并触发 Bot 运行                                    |
+| `devops chat stop`                   | 停止智能体运行（含后台子代理）                                   |
+| `devops chat approval list`          | 列出当前成员可见的 Bot 工具审批记录                              |
+| `devops chat approval decide`        | 审批或拒绝 Bot 写操作（单次允许 / 始终允许 / 拒绝）              |
+| `devops chat routine list`           | 列出可见会话中的 Bot 自动化任务                                  |
+| `devops chat routine create`         | 创建 Cron 定时或事件触发自动化任务                               |
+| `devops chat routine update`         | 更新 Bot 自动化任务                                              |
+| `devops chat routine toggle`         | 启用或暂停 Bot 自动化任务                                        |
+| `devops chat routine run-now`        | 立即执行一次 Bot 自动化任务                                      |
+| `devops chat routine remove`         | 删除 Bot 自动化任务                                              |
 | `devops bot list`                    | 列出当前团队的智能体                                             |
 | `devops bot get`                     | 查看智能体配置                                                   |
 | `devops bot create`                  | 新建智能体                                                       |
-| `devops bot update`                  | 编辑智能体与技能配置                                             |
+| `devops bot update`                  | 编辑智能体配置、审批策略与授权业务域                             |
 | `devops bot bind-model`              | 为智能体绑定模型                                                 |
-| `devops bot set-access`              | 修改智能体工具访问权限                                           |
 | `devops bot enable`                  | 启用智能体                                                       |
 | `devops bot disable`                 | 停用智能体                                                       |
+| `devops bot remove`                  | 软删除智能体并释放同名占用                                       |
+| `devops bot runs`                    | 查看可见会话中的智能体运行记录                                   |
+| `devops bot policy list`             | 查看智能体工具自动放行策略                                       |
+| `devops bot policy remove`           | 移除智能体工具自动放行策略                                       |
 | `devops bot model catalog`           | 查看团队可用的模型目录                                           |
 | `devops bot model list`              | 列出模型连接及订阅状态                                           |
 | `devops bot model create`            | 用凭据库引用或标准输入中的 API Key 创建模型连接                  |
@@ -103,7 +97,6 @@
 | `devops bot memory create`           | 创建智能体记忆                                                   |
 | `devops bot memory update`           | 修改记忆正文或常驻状态                                           |
 | `devops bot memory remove`           | 删除智能体记忆                                                   |
-| `devops bot memory consolidate`      | 触发长期记忆整理                                                 |
 | `devops bot template list`           | 列出团队提示词模板                                               |
 | `devops bot template create`         | 新建团队提示词模板                                               |
 | `devops bot template update`         | 编辑团队提示词模板                                               |

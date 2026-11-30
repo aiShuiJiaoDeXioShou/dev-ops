@@ -105,11 +105,6 @@ function registerBotKnowledge(bot: Command, context: CliContext) {
     ({ business, arg }) => business.client.removeBotMemory(arg(), writeOptions(business)),
     { confirm: '确定删除智能体记忆？' },
   )
-  apiAction(
-    memory.command('consolidate').description('触发长期记忆整理').argument('<botId>', '智能体 ID'),
-    context,
-    ({ business, arg }) => business.client.consolidateBotMemories(arg(), writeOptions(business)),
-  )
 
   const templates = bot.command('template').description('管理团队提示词模板')
   queryAction(
@@ -136,6 +131,22 @@ function registerBotKnowledge(bot: Command, context: CliContext) {
     context,
     ({ business, arg }) => business.client.removeBotPromptTemplate(arg(), writeOptions(business)),
     { confirm: '确定删除提示词模板？' },
+  )
+}
+
+function registerBotPolicies(bot: Command, context: CliContext) {
+  const policy = bot.command('policy').description('管理智能体工具自动放行策略')
+  apiAction(
+    policy.command('list').description('查看智能体已保存的工具策略').argument('<botId>', '智能体 ID'),
+    context,
+    ({ business, arg }) => business.client.listBotToolPolicies(arg()),
+    { list: true },
+  )
+  jsonAction(
+    policy.command('remove').description('移除智能体某条工具策略').argument('<botId>', '智能体 ID'),
+    context,
+    '/api/v1/bots/{botId}/tool-policies/remove',
+    ({ business, arg }, body, write) => business.client.removeBotToolPolicy(arg(), body, write),
   )
 }
 
@@ -167,7 +178,7 @@ function registerBotAdministration(bot: Command, context: CliContext) {
 }
 
 /**
- * 注册智能体目录、模型连接、MCP、记忆、提示模板、上下文与预算命令。
+ * 注册智能体管理、软删除、工具策略、模型连接、MCP、记忆、提示模板、上下文与预算命令。
  * @param program CLI 根命令。
  * @param context CLI 执行上下文。
  * @returns 无返回值，模型订阅授权入口仍在 Web。
@@ -193,7 +204,7 @@ export function registerBotCommands(program: Command, context: CliContext): void
     async ({ business, team }, body, write) => business.client.createBot(await team(), body, write),
   )
   jsonAction(
-    bot.command('update').description('编辑智能体与技能配置').argument('<botId>', '智能体 ID'),
+    bot.command('update').description('编辑智能体配置、审批策略与授权业务域').argument('<botId>', '智能体 ID'),
     context,
     '/api/v1/bots/{botId}/update',
     ({ business, arg }, body, write) => business.client.updateBot(arg(), body, write),
@@ -203,12 +214,6 @@ export function registerBotCommands(program: Command, context: CliContext): void
     context,
     '/api/v1/bots/{botId}/bind-model',
     ({ business, arg }, body, write) => business.client.bindBotModel(arg(), body, write),
-  )
-  jsonAction(
-    bot.command('set-access').description('修改智能体工具访问权限').argument('<botId>', '智能体 ID'),
-    context,
-    '/api/v1/bots/{botId}/set-access',
-    ({ business, arg }, body, write) => business.client.setBotAccess(arg(), body, write),
   )
   for (const action of ['enable', 'disable'] as const) {
     jsonAction(
@@ -221,6 +226,21 @@ export function registerBotCommands(program: Command, context: CliContext): void
       ({ business, arg }, body, write) => business.client.setBotEnabled(arg(), action === 'enable', body, write),
     )
   }
+  jsonAction(
+    bot.command('remove').description('软删除智能体并释放同名占用').argument('<botId>', '智能体 ID'),
+    context,
+    '/api/v1/bots/{botId}/remove',
+    ({ business, arg }, body, write) => business.client.removeBot(arg(), body, write),
+    { confirm: '确定删除该智能体？正在运行的任务将被停止，历史对话与用量统计仍保留。' },
+  )
+  queryAction(
+    bot.command('runs').description('查询可见会话中的智能体运行记录').argument('<botId>', '智能体 ID'),
+    context,
+    '/api/v1/bots/{botId}/runs',
+    ({ business, arg }, query) => business.client.listBotRuns(arg(), query),
+    'nextCursor',
+  )
+  registerBotPolicies(bot, context)
   registerBotModels(bot, context)
   registerBotMcp(bot, context)
   registerBotKnowledge(bot, context)

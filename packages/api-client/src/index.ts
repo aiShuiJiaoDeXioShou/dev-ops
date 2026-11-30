@@ -2037,19 +2037,15 @@ export function createApiClient(options: ApiClientOptions) {
       )
     },
     /**
-     * 设置 Bot 的本地工具访问范围。
+     * 软删除团队 Bot 并释放团队内同名占用。
      * @param id Bot 标识。
-     * @param body 配置版本与沙盒或完全访问模式。
+     * @param body 配置版本号。
      * @param options 幂等键与请求选项。
-     * @returns 更新后的配置；权限和版本错误通过统一信封抛出。
+     * @returns 删除结果；权限和版本冲突通过统一信封抛出。
      */
-    async setBotAccess(
-      id: string,
-      body: ApiBody<'/api/v1/bots/{botId}/set-access', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bots/{botId}/set-access', 'post'>>(
-        `/api/v1/bots/${segment(id)}/set-access`,
+    async removeBot(id: string, body: ApiBody<'/api/v1/bots/{botId}/remove', 'post'>, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bots/{botId}/remove', 'post'>>(
+        `/api/v1/bots/${segment(id)}/remove`,
         'POST',
         body,
         options,
@@ -2202,266 +2198,247 @@ export function createApiClient(options: ApiClientOptions) {
         options,
       )
     },
-    /** 读取当前用户可见的团队 Bot 会话。 */
-    async listBotConversations(
+    /** 列出当前成员可见的 Bot 私聊与群聊。 */
+    async listBotChats(
       teamId: string,
-      query?: ApiQuery<'/api/v1/teams/{teamId}/bot-conversations', 'get'>,
+      query?: ApiQuery<'/api/v1/teams/{teamId}/bot-chats', 'get'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-conversations', 'get'>>(
-        `/api/v1/teams/${segment(teamId)}/bot-conversations`,
+      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-chats', 'get'>>(
+        `/api/v1/teams/${segment(teamId)}/bot-chats`,
         'GET',
         undefined,
         { ...options, query },
       )
     },
-    /**
-     * 保存或取消当前成员对 Bot 回复的评价。
-     * @param conversationId 来源会话。
-     * @param messageId Bot 回复标识。
-     * @param body 好评、差评或取消选择。
-     * @param options 幂等键与请求选项。
-     * @returns 保存后的选择；不可见或只读会话抛出业务错误。
-     */
-    async rateBotMessage(
-      conversationId: string,
-      messageId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/messages/{messageId}/feedback', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<
-        ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/messages/{messageId}/feedback', 'post'>
-      >(
-        `/api/v1/bot-conversations/${segment(conversationId)}/messages/${segment(messageId)}/feedback`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 创建 Bot 群组或打开现有私聊。 */
-    async createBotConversation(
+    /** 获取或创建当前成员与指定 Bot 的唯一长期私聊。 */
+    async openBotDm(
       teamId: string,
-      body: ApiBody<'/api/v1/teams/{teamId}/bot-conversations', 'post'>,
+      body: ApiBody<'/api/v1/teams/{teamId}/bot-chats/dm', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-conversations', 'post'>>(
-        `/api/v1/teams/${segment(teamId)}/bot-conversations`,
+      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-chats/dm', 'post'>>(
+        `/api/v1/teams/${segment(teamId)}/bot-chats/dm`,
         'POST',
         body,
         options,
       )
     },
-    /** 更新群组名称、Leader、职责和指令。 */
-    async updateBotConversation(
-      conversationId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/update', 'post'>,
+    /** 创建多成员多 Bot 群聊。 */
+    async createBotGroup(
+      teamId: string,
+      body: ApiBody<'/api/v1/teams/{teamId}/bot-chats/group', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/update', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/update`,
+      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-chats/group', 'post'>>(
+        `/api/v1/teams/${segment(teamId)}/bot-chats/group`,
         'POST',
         body,
         options,
       )
     },
-    /** 添加或移出一位群组成员，返回更新后的会话。 */
-    async updateBotConversationMember(
-      conversationId: string,
+    /** 读取会话详情、成员、活跃运行与技能候选。 */
+    async getBotChat(chatId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}', 'get'>>(
+        `/api/v1/bot-chats/${segment(chatId)}`,
+        'GET',
+        undefined,
+        options,
+      )
+    },
+    /** 更新群聊名称、协作说明或默认响应 Bot。 */
+    async updateBotGroup(
+      chatId: string,
+      body: ApiBody<'/api/v1/bot-chats/{chatId}/update', 'post'>,
+      options: ApiCallOptions = {},
+    ) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/update', 'post'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/update`,
+        'POST',
+        body,
+        options,
+      )
+    },
+    /** 向群聊添加或移出成员或 Bot。 */
+    async updateBotChatMember(
+      chatId: string,
       action: 'add' | 'remove',
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/members/add', 'post'>,
+      body: ApiBody<'/api/v1/bot-chats/{chatId}/members/add', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/members/add', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/members/${action}`,
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/members/add', 'post'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/members/${action}`,
         'POST',
         body,
         options,
       )
     },
-    /** 读取本人尚未被运行领取的排队消息。 */
-    async listBotQueuedInputs(conversationId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/queued-inputs', 'get'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/queued-inputs`,
-        'GET',
-        undefined,
-        options,
-      )
-    },
-    /** 撤回尚未被运行领取的消息，成功后返回可恢复的草稿。 */
-    async withdrawBotQueuedInput(conversationId: string, messageId: string, options: ApiCallOptions = {}) {
-      return callTyped<
-        ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/messages/{messageId}/withdraw', 'post'>
-      >(
-        `/api/v1/bot-conversations/${segment(conversationId)}/messages/${segment(messageId)}/withdraw`,
+    /** 在会话中开启新上下文并插入分割线（历史仍保留可查阅）。 */
+    async startNewBotContext(chatId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/new-context', 'post'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/new-context`,
         'POST',
         undefined,
         options,
       )
     },
-    /** 读取当前会话所有运行累计用量。 */
-    async getBotConversationUsage(conversationId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/usage', 'get'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/usage`,
-        'GET',
+    /** 归档或恢复群聊。 */
+    async setBotChatArchived(chatId: string, archived: boolean, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/archive', 'post'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/${archived ? 'archive' : 'unarchive'}`,
+        'POST',
         undefined,
         options,
       )
     },
-    /** 读取会话及可见成员。 */
-    async getBotConversation(conversationId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}', 'get'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}`,
-        'GET',
+    /** 软删除群聊。 */
+    async removeBotGroup(chatId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/remove', 'post'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/remove`,
+        'POST',
         undefined,
         options,
       )
     },
-    /** 按消息序号读取历史。 */
-    async listBotMessages(
-      conversationId: string,
-      query?: ApiQuery<'/api/v1/bot-conversations/{conversationId}/messages', 'get'>,
+    /** 分页或按 updated_seq 增量拉取会话记录行。 */
+    async listBotChatRows(
+      chatId: string,
+      query?: ApiQuery<'/api/v1/bot-chats/{chatId}/rows', 'get'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/messages', 'get'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/messages`,
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/rows', 'get'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/rows`,
         'GET',
         undefined,
         { ...options, query },
       )
     },
-    /** 将一条消息写入会话并安排运行。 */
-    async sendBotMessage(
-      conversationId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/messages', 'post'>,
+    /** 在会话中发送消息并触发 Bot 运行。 */
+    async sendBotChatMessage(
+      chatId: string,
+      body: ApiBody<'/api/v1/bot-chats/{chatId}/messages', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/messages', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/messages`,
+      return callTyped<ApiSuccessData<'/api/v1/bot-chats/{chatId}/messages', 'post'>>(
+        `/api/v1/bot-chats/${segment(chatId)}/messages`,
         'POST',
         body,
         options,
       )
     },
-    /** 增量读取会话事件与当前在途运行。 */
-    async listBotConversationEvents(
-      conversationId: string,
-      query?: ApiQuery<'/api/v1/bot-conversations/{conversationId}/events', 'get'>,
+    /** 列出当前成员可见的 Bot 工具审批记录。 */
+    async listBotApprovals(
+      teamId: string,
+      query?: ApiQuery<'/api/v1/teams/{teamId}/bot-approvals', 'get'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/events', 'get'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/events`,
+      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-approvals', 'get'>>(
+        `/api/v1/teams/${segment(teamId)}/bot-approvals`,
         'GET',
         undefined,
         { ...options, query },
       )
     },
-    /**
-     * 编辑并重发当前私聊消息。
-     * @param conversationId 会话标识。
-     * @param messageId 消息标识。
-     * @param body 当前操作的请求数据。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async editBotMessage(
-      conversationId: string,
-      messageId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/messages/{messageId}/edit-resend', 'post'>,
+    /** 对待审批写工具做出决策（单次允许、始终允许或拒绝）。 */
+    async decideBotApproval(
+      approvalId: string,
+      body: ApiBody<'/api/v1/bot-approvals/{approvalId}/decide', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<
-        ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/messages/{messageId}/edit-resend', 'post'>
-      >(
-        `/api/v1/bot-conversations/${segment(conversationId)}/messages/${segment(messageId)}/edit-resend`,
+      return callTyped<ApiSuccessData<'/api/v1/bot-approvals/{approvalId}/decide', 'post'>>(
+        `/api/v1/bot-approvals/${segment(approvalId)}/decide`,
         'POST',
         body,
         options,
       )
     },
-    /**
-     * 切换私聊的编辑分支。
-     * @param conversationId 会话标识。
-     * @param body 当前操作的请求数据。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async switchBotConversationBranch(
-      conversationId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/branches/switch', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/branches/switch', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/branches/switch`,
-        'POST',
-        body,
+    /** 列出 Bot 已保存的工具自动放行策略。 */
+    async listBotToolPolicies(botId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bots/{botId}/tool-policies', 'get'>>(
+        `/api/v1/bots/${segment(botId)}/tool-policies`,
+        'GET',
+        undefined,
         options,
       )
     },
-    /**
-     * 从指定消息创建独立的会话。
-     * @param conversationId 会话标识。
-     * @param body 当前操作的请求数据。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async forkBotConversation(
-      conversationId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/fork', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/fork', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/fork`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /**
-     * 设置当前会话内单个 Bot 的模型与思考等级。
-     * @param conversationId 会话标识。
-     * @param botId 智能体标识。
-     * @param body 当前操作的请求数据。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async updateBotSessionSettings(
-      conversationId: string,
+    /** 移除 Bot 某条工具自动放行策略。 */
+    async removeBotToolPolicy(
       botId: string,
-      body: ApiBody<'/api/v1/bot-conversations/{conversationId}/bots/{botId}/settings', 'post'>,
+      body: ApiBody<'/api/v1/bots/{botId}/tool-policies/remove', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/bots/{botId}/settings', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/bots/${segment(botId)}/settings`,
+      return callTyped<ApiSuccessData<'/api/v1/bots/{botId}/tool-policies/remove', 'post'>>(
+        `/api/v1/bots/${segment(botId)}/tool-policies/remove`,
         'POST',
         body,
         options,
       )
     },
-    /**
-     * 为当前 Bot 会话排入主动压缩。
-     * @param conversationId 会话标识。
-     * @param botId 智能体标识。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async compactBotConversation(conversationId: string, botId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/bots/{botId}/compact', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/bots/${segment(botId)}/compact`,
+    /** 列出当前成员可见的 Bot 自动化任务（Routine）。 */
+    async listBotRoutines(
+      teamId: string,
+      query?: ApiQuery<'/api/v1/teams/{teamId}/bot-routines', 'get'>,
+      options: ApiCallOptions = {},
+    ) {
+      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-routines', 'get'>>(
+        `/api/v1/teams/${segment(teamId)}/bot-routines`,
+        'GET',
+        undefined,
+        { ...options, query },
+      )
+    },
+    /** 创建 Cron 定时或 DevOps 事件触发的 Bot 自动化任务。 */
+    async createBotRoutine(
+      teamId: string,
+      body: ApiBody<'/api/v1/teams/{teamId}/bot-routines', 'post'>,
+      options: ApiCallOptions = {},
+    ) {
+      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-routines', 'post'>>(
+        `/api/v1/teams/${segment(teamId)}/bot-routines`,
+        'POST',
+        body,
+        options,
+      )
+    },
+    /** 更新 Bot 自动化任务。 */
+    async updateBotRoutine(
+      routineId: string,
+      body: ApiBody<'/api/v1/bot-routines/{routineId}/update', 'post'>,
+      options: ApiCallOptions = {},
+    ) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-routines/{routineId}/update', 'post'>>(
+        `/api/v1/bot-routines/${segment(routineId)}/update`,
+        'POST',
+        body,
+        options,
+      )
+    },
+    /** 启用或暂停 Bot 自动化任务。 */
+    async toggleBotRoutine(
+      routineId: string,
+      body: ApiBody<'/api/v1/bot-routines/{routineId}/toggle', 'post'>,
+      options: ApiCallOptions = {},
+    ) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-routines/{routineId}/toggle', 'post'>>(
+        `/api/v1/bot-routines/${segment(routineId)}/toggle`,
+        'POST',
+        body,
+        options,
+      )
+    },
+    /** 立即执行一次 Bot 自动化任务。 */
+    async runBotRoutineNow(routineId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-routines/{routineId}/run-now', 'post'>>(
+        `/api/v1/bot-routines/${segment(routineId)}/run-now`,
         'POST',
         undefined,
         options,
       )
     },
-    /**
-     * 重新播种已损坏的 Bot 会话树。
-     * @param conversationId 会话标识。
-     * @param botId 智能体标识。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async reseedBotConversation(conversationId: string, botId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/bots/{botId}/reseed', 'post'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/bots/${segment(botId)}/reseed`,
+    /** 删除 Bot 自动化任务。 */
+    async removeBotRoutine(routineId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/bot-routines/{routineId}/remove', 'post'>>(
+        `/api/v1/bot-routines/${segment(routineId)}/remove`,
         'POST',
         undefined,
         options,
@@ -2681,41 +2658,6 @@ export function createApiClient(options: ApiClientOptions) {
       )
     },
     /**
-     * 为指定 Bot 排入当天的记忆整理。
-     * @param botId 智能体标识。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 校验后的平台响应，业务失败时拒绝。
-     */
-    async consolidateBotMemories(botId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bots/{botId}/memories/consolidate', 'post'>>(
-        `/api/v1/bots/${segment(botId)}/memories/consolidate`,
-        'POST',
-        undefined,
-        options,
-      )
-    },
-    /**
-     * 执行成员发起的接力控制。
-     * @param relayId 接力标识。
-     * @param action 继续、结束或停止。
-     * @param body 用于并发校验的接力版本。
-     * @param options 取消信号和可选的幂等标识。
-     * @returns 更新后的接力状态，发生冲突时拒绝。
-     */
-    async controlBotRelay(
-      relayId: string,
-      action: 'continue' | 'end' | 'stop',
-      body: ApiBody<'/api/v1/bot-relays/{relayId}/continue', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-relays/{relayId}/continue', 'post'>>(
-        `/api/v1/bot-relays/${segment(relayId)}/${action}`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /**
      * 启停或移除远程 MCP 服务。
      * @param serverId 服务标识。
      * @param action 启用、停用或移除。
@@ -2730,108 +2672,12 @@ export function createApiClient(options: ApiClientOptions) {
         options,
       )
     },
-    /** 读取会话任务列表。 */
-    async listBotTasks(
-      conversationId: string,
-      query?: ApiQuery<'/api/v1/bot-conversations/{conversationId}/tasks', 'get'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/tasks', 'get'>>(
-        `/api/v1/bot-conversations/${segment(conversationId)}/tasks`,
-        'GET',
-        undefined,
-        { ...options, query },
-      )
-    },
-
-    /** 查看任务和最近的运行轨迹。 */
-    async getBotTask(taskId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bot-tasks/{taskId}', 'get'>>(
-        `/api/v1/bot-tasks/${segment(taskId)}`,
-        'GET',
-        undefined,
-        options,
-      )
-    },
-
-    /** 停止正在排队或执行的 Bot 运行。 */
+    /** 停止正在排队、等待审批或执行中的 Bot 运行。 */
     async stopBotRun(runId: string, options: ApiCallOptions = {}) {
       return callTyped<ApiSuccessData<'/api/v1/bot-runs/{runId}/stop', 'post'>>(
         `/api/v1/bot-runs/${segment(runId)}/stop`,
         'POST',
         undefined,
-        options,
-      )
-    },
-    /** 列出当前成员可见的待验收和受阻任务。 */
-    async getBotInbox(teamId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/bot-inbox', 'get'>>(
-        `/api/v1/teams/${segment(teamId)}/bot-inbox`,
-        'GET',
-        undefined,
-        options,
-      )
-    },
-
-    /** 分页读取当前团队的工作标签。 */
-    async listWorkTags(
-      teamId: string,
-      query?: ApiQuery<'/api/v1/teams/{teamId}/work-tags', 'get'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/work-tags', 'get'>>(
-        `/api/v1/teams/${segment(teamId)}/work-tags`,
-        'GET',
-        undefined,
-        { ...options, query },
-      )
-    },
-    /** 新建或复用规范化名称相同的标签。 */
-    async createWorkTag(
-      teamId: string,
-      body: ApiBody<'/api/v1/teams/{teamId}/work-tags', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/work-tags', 'post'>>(
-        `/api/v1/teams/${segment(teamId)}/work-tags`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 修改标签名称，保留它与相关资源的关联。 */
-    async renameWorkTag(
-      id: string,
-      body: ApiBody<'/api/v1/work-tags/{tagId}/update', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/work-tags/{tagId}/update', 'post'>>(
-        `/api/v1/work-tags/${segment(id)}/update`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 删除工作标签和其引用关系。 */
-    async removeWorkTag(id: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/work-tags/{tagId}/remove', 'post'>>(
-        `/api/v1/work-tags/${segment(id)}/remove`,
-        'POST',
-        undefined,
-        options,
-      )
-    },
-    /** 添加或取消对会话或任务的一项标签关联。 */
-    async setWorkTagLink(
-      id: string,
-      linked: boolean,
-      body: ApiBody<'/api/v1/work-tags/{tagId}/link', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/work-tags/{tagId}/link', 'post'>>(
-        `/api/v1/work-tags/${segment(id)}/${linked ? 'link' : 'unlink'}`,
-        'POST',
-        body,
         options,
       )
     },

@@ -60,7 +60,7 @@ test('游标列表保持服务端游标语义并按 --all 读取后续页', asyn
       ),
     )
   })
-  const result = await execute(server, ['conversation', 'list', '--all'])
+  const result = await execute(server, ['bot', 'list', '--all'])
   assert.equal(result.code, 0, result.stderr)
   assert.deepEqual(JSON.parse(result.stdout).data, { items: [{ id: first }, { id: second }], nextCursor: null })
 })
