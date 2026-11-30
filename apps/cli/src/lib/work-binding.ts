@@ -16,16 +16,15 @@ const trackedSchema = z
     mode: z.literal('tracked'),
     projectId: z.string(),
     repositoryId: z.string(),
-    kind: z.enum(['requirement', 'bug']),
     itemId: z.string(),
     number: z.number().int().positive(),
     title: z.string(),
     baseSha: z.string(),
     startedAt: z.string(),
-    /** 最近一次 `work log` 或 `work deliver` 时的 HEAD；之后的新提交视为尚未回写进展。 */
+    /** 最近一次 `work log` 或 `work submit` 时的 HEAD；之后的新提交视为尚未回写。 */
     reported: checkpointSchema.nullable(),
-    /** 最近一次 `work deliver` 时的 HEAD。 */
-    delivered: checkpointSchema.nullable(),
+    /** 最近一次 `work submit` 时的 HEAD。 */
+    submitted: checkpointSchema.nullable(),
   })
   .strict()
 
@@ -41,26 +40,24 @@ const bindingSchema = z.discriminatedUnion('mode', [trackedSchema, untrackedSche
 
 /** 当前工作区绑定的事项。 */
 export type TrackedBinding = z.infer<typeof trackedSchema>
-/** 明确声明无需事项的改动，例如咨询、平台故障恢复或用户说明不登记的琐碎修改。 */
+/** 明确声明无需记录事项的改动，例如咨询或平台故障恢复。 */
 export type UntrackedBinding = z.infer<typeof untrackedSchema>
 export type WorkBinding = z.infer<typeof bindingSchema>
-export type WorkItemKind = TrackedBinding['kind']
 
 /**
- * 格式化事项编号，例如 `REQ-11`、`BUG-3`。
- * @param kind 事项类型。
- * @param number 项目内编号。
- * @returns 供命令和提示使用的短编号。
+ * 格式化事项短编号，例如 `#12`。
+ * @param number 项目内统一递增编号。
+ * @returns 供命令行与提示使用的编号文本。
  */
-export function formatWorkItemRef(kind: WorkItemKind, number: number): string {
-  return `${kind === 'requirement' ? 'REQ' : 'BUG'}-${number}`
+export function formatWorkItemRef(number: number): string {
+  return `#${number}`
 }
 
 /**
  * 读取当前 worktree 的事项绑定。
  * @param cwd 工作目录。
  * @returns 绑定内容；未绑定时返回 null。
- * @throws 文件内容损坏时抛出退出码 2 的 CliError，提示运行 `devops work stop` 后重新绑定。
+ * @throws 文件内容损坏或属于旧格式时抛出退出码 2 的 CliError，提示运行 `devops work stop` 后重新绑定。
  */
 export async function readWorkBinding(cwd: string): Promise<WorkBinding | null> {
   const path = await gitPrivatePath(cwd, BINDING_PATH)
@@ -75,7 +72,9 @@ export async function readWorkBinding(cwd: string): Promise<WorkBinding | null> 
     const parsed: unknown = JSON.parse(raw)
     return bindingSchema.parse(parsed)
   } catch {
-    throw new CliError('事项绑定文件已损坏，请运行 devops work stop 后重新绑定', 2, { code: 'WORK_BINDING_INVALID' })
+    throw new CliError('事项绑定文件已损坏或已过时，请运行 devops work stop 后重新绑定', 2, {
+      code: 'WORK_BINDING_INVALID',
+    })
   }
 }
 
@@ -107,7 +106,11 @@ export async function clearWorkBinding(cwd: string): Promise<void> {
 export async function requireTrackedBinding(cwd: string): Promise<TrackedBinding> {
   const binding = await readWorkBinding(cwd)
   if (binding?.mode === 'tracked') return binding
-  throw new CliError('当前工作区未绑定事项，请先运行 devops work start <REQ-编号|BUG-编号>', 2, {
-    code: 'WORK_NOT_STARTED',
-  })
+  throw new CliError(
+    '当前工作区未绑定事项，请先运行 devops work start <#编号> 或 devops work start --new feat "标题"',
+    2,
+    {
+      code: 'WORK_NOT_STARTED',
+    },
+  )
 }

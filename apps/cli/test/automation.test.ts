@@ -34,8 +34,7 @@ test('无 TTY 危险操作缺少 --yes 退出 2 且不发送请求', async (t) =
   const env = { DEV_OPS_TOKEN: TOKEN, DEV_OPS_SERVER: server }
   for (const args of [
     ['project', 'repository', 'remove', 'p1', '--repository', 'r1', '--reason', '清理'],
-    ['requirement', 'cancel', 'req-1', '--reason', '取消'],
-    ['bug', 'close', 'bug-1', '--category', 'not_bug', '--note', '非缺陷'],
+    ['attachment', 'remove', 'att-1'],
     ['team', 'member', 'update', 'user-1', '--status', 'disabled'],
   ]) {
     const result = await execute(args, env)

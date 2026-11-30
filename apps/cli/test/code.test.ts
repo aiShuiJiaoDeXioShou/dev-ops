@@ -125,8 +125,8 @@ function codeReferenceView() {
     id: 'ref-1',
     projectId: PROJECT_ID,
     repositoryId: REPOSITORY_ID,
-    targetType: 'requirement',
-    targetId: 'requirement-1',
+    targetType: 'work_item',
+    targetId: 'item-1',
     objectType: 'commit',
     remoteId: 'abc1234',
     title: 'feat: 示例提交',
@@ -244,9 +244,9 @@ test('project code-reference add 发送关联字段，并拒绝非法类型', as
     '--repository',
     REPOSITORY_ID,
     '--target-type',
-    'requirement',
+    'work_item',
     '--target-id',
-    'requirement-1',
+    'item-1',
     '--object-type',
     'commit',
     '--remote-id',
@@ -261,8 +261,8 @@ test('project code-reference add 发送关联字段，并拒绝非法类型', as
   assert.equal(request.method, 'POST')
   assert.equal(request.path, `/api/v1/projects/${PROJECT_ID}/code-references`)
   assert.deepEqual(JSON.parse(request.body), {
-    targetType: 'requirement',
-    targetId: 'requirement-1',
+    targetType: 'work_item',
+    targetId: 'item-1',
     repositoryId: REPOSITORY_ID,
     objectType: 'commit',
     remoteId: 'abc1234',

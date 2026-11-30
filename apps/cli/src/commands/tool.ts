@@ -223,22 +223,22 @@ export function registerToolCommands(program: Command, context: CliContext): voi
 
   tool
     .command('issue')
-    .description('创建远端 Issue 并关联本地 Bug')
+    .description('创建远端 Issue 并关联本地事项')
     .requiredOption('--project <projectId>', '项目标识')
-    .requiredOption('--bug <bugId>', '本地 Bug 标识')
+    .requiredOption('--item <workItemId>', '本地事项标识')
     .requiredOption('--repository <repositoryId>', '仓库标识')
     .requiredOption('--title <title>', 'Issue 标题')
     .option('--body-file <path>', '正文文件；使用 - 从标准输入读取')
     .action(
       async (
-        options: { project: string; bug: string; repository: string; title: string; bodyFile?: string },
+        options: { project: string; item: string; repository: string; title: string; bodyFile?: string },
         command: Command,
       ) => {
         const business = await businessContext(command, context)
         const bodyText = options.bodyFile ? await readContent(options.bodyFile, context) : ''
         const body: CreateRemoteIssueBody = {
           repositoryId: options.repository,
-          bugId: options.bug,
+          workItemId: options.item,
           title: options.title,
           body: bodyText,
         }
@@ -253,8 +253,7 @@ export function registerToolCommands(program: Command, context: CliContext): voi
     .command('comment')
     .description('添加本地事项或远端记录评论')
     .requiredOption('--project <projectId>', '项目标识')
-    .option('--requirement <requirementId>', '本地需求标识')
-    .option('--bug <bugId>', '本地 Bug 标识')
+    .option('--item <workItemId>', '本地事项标识')
     .option('--remote-issue <number>', '远端 Issue 编号', Number)
     .option('--remote-pr <number>', '远端 PR 编号', Number)
     .option('--repository <repositoryId>', '远端评论所需仓库标识')
@@ -263,8 +262,7 @@ export function registerToolCommands(program: Command, context: CliContext): voi
       async (
         options: {
           project: string
-          requirement?: string
-          bug?: string
+          item?: string
           remoteIssue?: number
           remotePr?: number
           repository?: string
@@ -280,24 +278,19 @@ export function registerToolCommands(program: Command, context: CliContext): voi
         if ((options.remoteIssue !== undefined || options.remotePr !== undefined) && !options.repository) {
           throw new CliError('远端评论需要 --repository <repositoryId>', 2, { code: 'MISSING_REPOSITORY' })
         }
-        const targets = [options.requirement, options.bug, options.remoteIssue, options.remotePr].filter(
-          (value) => value !== undefined,
-        )
+        const targets = [options.item, options.remoteIssue, options.remotePr].filter((value) => value !== undefined)
         if (targets.length !== 1) {
           throw new CliError('必须且只能指定一个评论目标', 2, { code: 'INVALID_TARGET' })
         }
-        const targetType: AddCommentBody['targetType'] = options.requirement
-          ? 'requirement'
-          : options.bug
-            ? 'bug'
-            : options.remoteIssue !== undefined
-              ? 'remote_issue'
-              : 'remote_pull_request'
+        const targetType: AddCommentBody['targetType'] = options.item
+          ? 'work_item'
+          : options.remoteIssue !== undefined
+            ? 'remote_issue'
+            : 'remote_pull_request'
         const body: AddCommentBody = {
           targetType,
           body: bodyText,
-          ...(options.requirement ? { targetId: options.requirement } : {}),
-          ...(options.bug ? { targetId: options.bug } : {}),
+          ...(options.item ? { targetId: options.item } : {}),
           ...(options.remoteIssue !== undefined
             ? { repositoryId: options.repository, remoteNumber: options.remoteIssue }
             : {}),

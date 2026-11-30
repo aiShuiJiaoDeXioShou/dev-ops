@@ -4,15 +4,15 @@
 
 ## DevOps 事项追踪
 
-本仓库的功能开发、技术改进、Bug 修复及其计划，必须在 DevOps 平台的 `devops` 项目中追踪。开发者和编码助手都要执行下列步骤，仅咨询或只读排查可以直接进行。
+本仓库的功能开发、技术改进、Bug 修复及其计划，必须在 DevOps 平台的 `devops` 项目中通过统一事项（`feature` / `bug` / `chore`）追踪。开发者和编码助手都要执行下列步骤，仅咨询或只读排查可以直接进行。
 
-1. **制定计划前查找事项。** 核对 `devops` 项目关联的仓库与当前 Git 远端一致。按用户给出的编号、链接或任务标题查询，读取已有事项并确认范围。查无对应事项时，功能或技术改进登记为需求，缺陷登记为 Bug。Bug 属于已有需求时，在平台关联两者。
-2. **把计划写回事项。** 需求记录范围、验收标准和已确认的负责人，涉及多阶段或有排期时同步维护事项规划。改动跨多个应用或共享包、涉及接口契约或数据库迁移、预计超过一天时，把需求拆分为待办，一个待办对应一个可独立验收的提交，完成后勾选。Bug 记录现象、预期行为、已知复现条件、修复计划与回归范围。范围、负责人、排期或阻塞情况变化时，更新对应事项。
-3. **开始实施时流转。** 修改仓库文件前，确认事项已登记，并按当前状态执行需求「开始开发」或 Bug「开始修复」。用户只要求制定计划时，登记或更新事项即可，等实际开工再流转。
-4. **交付时关联代码并回写验证。** 有 PR 时，在描述里填写事项链接，并在 DevOps 中关联对应 PR。仅有已推送的提交时，关联对应提交。仅有本地提交时，先在事项中记录提交 SHA，推送后补关联。设计稿、界面截图和测试报告等过程产物上传为事项附件。将实际验证结果写回事项，并在交付说明中列出事项编号或链接、当前状态和验证结果。符合提测或回归条件时执行对应流转，由测试或验收人员根据实际结果记录结论。
+1. **制定计划前查找事项。** 核对 `devops` 项目关联的仓库与当前 Git 远端一致。按用户给出的编号（如 `#12`）、链接或任务标题查询，读取已有事项并确认范围。查无对应事项时，按性质登记为 `feature`、`bug` 或 `chore`；存在关联关系的事项在平台互相链接。
+2. **把计划写回事项。** 在事项正文中记录范围、验收标准或 Bug 现象/预期/复现条件，需要时用扁平待办清单（`checklist`）拆解可独立验收的步骤。范围、负责人或阻塞情况变化时，更新对应事项或追加记录。
+3. **开始实施时绑定并流转。** 修改仓库文件前，确认事项已登记并进入 `in_progress`（可直接 `work start <编号>` 或 `work start --new` 一步创建并开始）。用户只要求制定计划时，创建或更新为 `todo` 即可，等实际开工再流转。
+4. **交付时关联代码并提交验证证据。** 使用 `devops work submit` 自动采集真实 Git 提交与变更统计、上传界面截图或报告等验证附件（`stage: verification`）、关联已推送提交与 PR（PR 描述里写事项编号或链接），并将事项流转为 `in_review`。仅有本地提交时仍须记录真实 SHA，推送后补关联。在交付说明中列出事项编号、当前状态、实际验证结果和未验证项；最终验收由验收人执行 `approved` / `rejected`。
 5. **平台不可用时记录恢复工作。** 常规变更须完成事项登记后开工。恢复 DevOps 平台所需的变更可以先在当前交付记录中写明故障、改动和验证结果，平台恢复后补登记并关联代码。
 
-编码助手按 [devops-workflow 技能](.agents/skills/devops-workflow/SKILL.md) 用 `devops work` 完成上述步骤：`work start` 认领并流转，`work task` 维护待办，`work attach` 上传产物，`work deliver` 关联代码、回写验证并提测或提交回归。Codex（`.codex/hooks.json`）与 Claude Code（`.claude/settings.json`）共用 `tooling/agent-hooks/devops-hook.mjs`：未绑定事项时拒绝修改仓库文件，结束前检查是否有未关联或未回写的提交。命令参数见 [CLI 使用说明](apps/cli/README.md)。也可在平台 Web 界面完成同样的步骤。
+编码助手按 [devops-workflow 技能](.agents/skills/devops-workflow/SKILL.md) 用 `devops work` 与 `devops item` 完成上述步骤：`work start` 认领或一步创建并流转，`work attach` 上传背景或验证产物，`work log` 记录决策，`work link` 关联代码，`work submit` 提交结构化验证证据并进入待验收。Codex（`.codex/hooks.json`）与 Claude Code（`.claude/settings.json`）共用 `tooling/agent-hooks/devops-hook.mjs`：未绑定事项时拒绝修改仓库文件，`git push` 后自动关联提交，结束前检查是否有未关联或未回写的提交。命令参数见 [CLI 使用说明](apps/cli/README.md)。也可在平台 Web 界面完成同样的步骤。
 
 ## 项目结构
 
@@ -20,7 +20,7 @@
 - `apps/cli/`：Node.js、TypeScript 命令行工具；入口位于 `src/index.ts`，命令位于 `src/commands/`，测试位于 `test/`。
 - `apps/server/`：Node.js、Fastify、TypeScript 后端；`src/entrypoints/` 是进程入口，`bootstrap/` 负责依赖组装。
 - `apps/pipeline-agent/`：自托管流水线执行节点，主动外连平台领取租约，在 Docker 容器内执行平台固定的运行计划并回传状态、日志与产物。
-- `apps/server/src/modules/`：业务模块；当前包含 identity、projects、requirements、bugs、code、collaboration、delivery、pipeline、configuration、integrations、knowledge、health。
+- `apps/server/src/modules/`：业务模块；当前包含 identity、projects、work-items、code、collaboration、delivery、pipeline、configuration、integrations、knowledge、health。
 - `apps/server/src/platform/`：进程配置、HTTP 公共能力、数据库连接与迁移执行器，不依赖业务模块。
 - `apps/server/src/bootstrap/database-schema.ts`：聚合模块表定义，供 Drizzle 生成迁移；`apps/server/drizzle/` 保存版本化 SQL 与元数据。
 - `packages/api-client/`：Web 和 CLI 共用的类型化客户端，接口类型和 CLI 输入校验器从后端 OpenAPI 生成。

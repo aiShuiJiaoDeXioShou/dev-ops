@@ -58,20 +58,19 @@ devops team list
 devops project list --search 平台 --status active
 devops project repository branches <projectId> --repository <repositoryId>
 
-devops requirement list --project <projectId>
-devops requirement get <requirementId> --json
-devops requirement submit-test <requirementId> --test-owner <userId> --scope-note "登录页" --self-test-result passed
-devops requirement pass-test <requirementId> --conclusion "主流程通过"
-
-devops bug list --project <projectId>
-devops bug create --project <projectId> --title "登录失败" --phenomenon "..." --expected "..." --reproduction "..."
+devops item list --project <projectId>
+devops item list --project <projectId> --type bug --status in_review --json
+devops item create --project <projectId> --type feature --title "统一事项入口" --start
+devops item get <workItemId> --json
+devops item submit <workItemId> --summary "完成改造" --check "pnpm check:passed"
+devops item review <workItemId> --decision approve --note "验收通过"
 
 devops git provider list
 devops git connection list
-devops project code-reference add <projectId> --repository <repositoryId> --target-type requirement --target-id <requirementId> --object-type commit --remote-id <sha>
+devops project code-reference add <projectId> --repository <repositoryId> --target-type work_item --target-id <workItemId> --object-type commit --remote-id <sha>
 ```
 
-`requirement pass-test` 直接提交测试结论。未解决的关联 Bug 可继续处理，提醒由 Web 的测试通过弹窗显示。
+`item submit` 提交结构化验证证据并进入 `in_review`（加 `--draft` 可仅记录不流转）；`item review` 执行人工验收（`approved` → `done`，`rejected` → `in_progress`）。
 
 ### 交付上报（V0.2）
 
@@ -112,9 +111,9 @@ devops pipeline run wait <runId> --json
 devops pipeline artifact download <artifactId> --output ./artifact.tar
 devops delivery version list <projectId> <serviceId>
 
-devops attachment upload <projectId> --file ./evidence.txt --content-type text/plain --json
-devops requirement update <requirementId> --plan-file ./plan.json --attachment <attachmentId>
-devops requirement submit-test <requirementId> --test-owner <userId> --test-owner <secondUserId> --scope-note "登录" --self-test-result passed
+devops attachment upload <projectId> --file ./evidence.png --content-type image/png --stage verification --kind screenshot --json
+devops item update <workItemId> --checklist-file ./checklist.json --add-attachment <attachmentId>
+devops item submit <workItemId> --summary "登录页改造" --check "pnpm check:passed" --attachment <attachmentId>
 
 devops conversation list --all --json
 devops conversation send <conversationId> --file ./message.json
@@ -128,9 +127,9 @@ devops task inbox --json # 等你回复的会话
 devops skill export <skillId> --output ./skill.zip
 ```
 
-附件上传返回 `data.attachment.id`。需求或 Bug 更新时，重复的 `--attachment` 构成完整附件列表。添加新附件时一并传入要保留的附件 ID。`--plan-file` 接受流程节点数组，每个节点包含 `id`、`title`、`startsOn`、`endsOn` 和 `tasks`。日期采用 `YYYY-MM-DD` 或 `null`。
+附件上传返回 `data.attachment.id`。支持通过 `--stage`（`context` / `verification`）与 `--kind`（`screenshot` / `video` / `design` / `report` / `other`）显式分类。事项更新时，重复的 `--attachment` 覆盖上下文附件并自动保留验证阶段附件，`--add-attachment` 则按增量追加。`--checklist-file` 接受扁平待办数组，每项包含 `id`、`title` 和 `done`。
 
-消息请求示例为 `{"text":"检查当前交付","clientRequestId":"<每次发送唯一的 UUID>"}`。长任务直接通过会话消息交给 Bot；`task` 仅保留历史任务查询和等你回复的会话汇总，创建、补充、转交及验收命令已移除。需要验收的工作使用项目需求或 Bug。`usage` 读取会话累计用量与费用；`queued-inputs` 仅显示本人尚未投递的消息，`withdraw-input` 成功后返回原稿，已被运行领取的消息不能撤回。
+消息请求示例为 `{"text":"检查当前交付","clientRequestId":"<每次发送唯一的 UUID>"}`。长任务直接通过会话消息交给 Bot；`task` 仅保留历史任务查询和等你回复的会话汇总，创建、补充、转交及验收命令已移除。需要验收的工作使用项目统一事项（`devops item`）。`usage` 读取会话累计用量与费用；`queued-inputs` 仅显示本人尚未投递的消息，`withdraw-input` 成功后返回原稿，已被运行领取的消息不能撤回。
 
 新增命令的完整清单见 [V0.8 逐操作覆盖](WEB-COVERAGE.md)。复杂请求用 `--file <path>` 提交 JSON，筛选参数用 `--query-file <path>`。具体字段见各命令 `--help` 中的接口契约。游标列表用 `--cursor` 读取下一页，或用 `--all` 逐页收集。跟踪模式持续输出文本，分页查询可用 `--json`。
 
@@ -140,31 +139,30 @@ devops skill export <skillId> --output ./skill.zip
 
 ## 编码助手事项追踪（devops work）
 
-`devops work` 把当前 Git 工作区绑定到一个需求或 Bug，把规划待办、附件、代码关联和交付流转封装成组合命令，供 Codex、Claude Code 等编码助手及其 hooks 使用。绑定写在当前 worktree 的私有 git 目录（`git rev-parse --git-path devops/active.json`），不进入版本库，每个 worktree 各自独立。
+`devops work` 把当前 Git 工作区绑定到一个统一事项（`#12`），把创建/认领、附件上传、代码关联和结构化验证提交封装成单条命令，供 Codex、Claude Code 等编码助手及其 hooks 使用。绑定写在当前 worktree 的私有 git 目录（`git rev-parse --git-path devops/active.json`），不进入版本库，每个 worktree 各自独立。
 
 ```bash
-devops work start REQ-12                 # 按 Git 远端找到项目；待处理时流转为开发中
-devops work start BUG-3                  # Bug 待处理时流转为修复中
-devops work start --untracked "只回答咨询"  # 声明本次改动无需事项
-devops work status --json                # 事项状态、待办进度、提交推送与关联、缺失步骤
+devops work start #12                    # 绑定 #12；待办时自动流转为进行中
+devops work start --new bug "修复登录页抖动"  # 一步创建并设为进行中
+devops work start --skip "只回答咨询"     # 声明本次改动无需事项
+devops work status --json                # 事项状态、提交推送与关联、工作区未提交文件与缺失步骤
 
-devops work task add "后端接口" "前端页面"  # 追加待办，空规划时创建“开发”节点
-devops work task done t1
-devops work task list
-
-devops work attach ./design.html --kind design --note "首页改版设计稿"
+devops work attach ./shots/1440.png --stage verification --kind screenshot --note "1440×1000 验收截图"
 devops work log "改用游标分页：列表超过 1 万行时偏移量查询过慢"
 devops work link --pr 34                 # 关联已推送未关联的提交与 PR
 
-devops work deliver --summary "登录页" --verification "pnpm check 通过；未做窄屏验证" --self-test passed
-devops work deliver --summary "修复空指针" --verification "回归用例通过"   # Bug：提交回归
+devops work submit --summary "完成登录页改版" \
+  --check "pnpm check:passed" \
+  --check "pnpm ui:check:passed" \
+  --attach ./shots/1440.png ./shots/390.png \
+  --pr 34
 devops work stop
 ```
 
 - `start` 未指定 `--project` 时遍历团队内活跃项目，用关联仓库地址与 `origin` 比对；有多个项目关联同一仓库时要求显式指定。
-- `status` 的 `gaps` 中 `blocking: true` 的项表示还缺追踪步骤：已推送提交未关联、出现新提交后尚未用 `log` 或 `deliver` 回写、事项仍是待处理。`--local` 只读本地绑定，不访问服务。
-- `attach --kind` 取 `design`、`screenshot`、`report`、`other`，前三种在文件名前加“设计稿-”“截图-”“测试报告-”。已有附件全部保留，单个事项最多 10 个附件。
-- `deliver` 先关联代码，任一关联失败即退出 1，不写记录也不流转；随后写入交付记录评论。需求处于开发中时提测，测试负责人默认取需求上的设置，缺失时只回写记录并在 `transition.skipped` 说明原因；Bug 处于修复中时提交回归。`--no-transition` 只回写记录。
+- `status` 的 `gaps` 中 `blocking: true` 的项表示还缺追踪步骤：已推送提交未关联、出现新提交后尚未用 `log` 或 `submit` 回写、事项仍是待办。未提交的工作区改动只输出非阻断提醒（`DIRTY_WORKTREE`）。`--local` 只读本地绑定，不访问服务。
+- `attach` 默认根据文件扩展名推断 `--kind`（图片→`screenshot`、视频→`video`、HTML→`design`），`--stage` 支持 `context`（需求背景/设计稿）和 `verification`（验证截图/报告）。单个事项最多 50 个附件，不再强制修改文件名前缀。
+- `submit` 自动采集真实 Git 提交和 `git diff --stat`、上传 `--attach` 指定的验证文件、关联已推送提交与 `--pr`，再写入结构化验证记录并把事项流转为 `in_review`（`--draft` 仅记录草稿不流转）。
 
 ## 输出与退出码
 
@@ -199,8 +197,8 @@ devops tool code-change create --project <id> --repository <id> --base main --br
   --message "..." --patch-file ./change.patch --validation-workflow .devops/workflows/validate.yml
 devops tool code-change list|show|diff|cancel <codeChangeId>
 devops tool pr <codeChangeId> --title "..." [--body-file -]
-devops tool issue create --project <id> --bug <bugId> --repository <id> --title "..."
-devops tool comment add --project <id> (--bug <id> | --requirement <id> | --remote-issue <n> --repository <id>) \
+devops tool issue create --project <id> --item <workItemId> --repository <id> --title "..."
+devops tool comment add --project <id> (--item <id> | --remote-issue <n> --repository <id>) \
   --body-file -
 ```
 

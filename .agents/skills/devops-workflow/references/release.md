@@ -13,12 +13,12 @@ devops project repository list <项目ID> --json
 ## 查询事项
 
 ```sh
-devops requirement list --project <项目ID> --status in_development --json
-devops requirement get <需求ID> --json
-devops bug list --project <项目ID> --json
+devops item list --project <项目ID> --status in_progress --json
+devops item list --project <项目ID> --type bug --status in_review --json
+devops item get <事项ID> --json
 ```
 
-改状态前先查详情。复杂请求按对应命令的 `--help` 传 JSON。
+修改或流转前先查详情。复杂请求按对应命令的 `--help` 传参或传 JSON。
 
 ## 流水线
 

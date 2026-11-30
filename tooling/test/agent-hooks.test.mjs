@@ -19,17 +19,17 @@ if (process.env.FAKE_FAIL === '1') {
   process.stderr.write(JSON.stringify({ success: false, code: 'NETWORK_ERROR', message: '服务不可达' }))
   process.exit(1)
 }
-const data = args[1] === 'link' ? { ref: 'REQ-7', linked: ['abc1234'], localOnly: [] } : JSON.parse(process.env.FAKE_STATUS)
+const data = args[1] === 'link' ? { ref: '#7', linked: ['abc1234'], localOnly: [] } : JSON.parse(process.env.FAKE_STATUS)
 process.stdout.write(JSON.stringify({ success: true, code: 'OK', message: 'OK', requestId: 'local', data }))
 `
 
 const TRACKED = {
   binding: 'tracked',
-  item: { ref: 'REQ-7', title: '登录页', status: 'in_development' },
-  tasks: { total: 2, done: 1, open: [{ id: 't2', title: '前端' }] },
+  item: { ref: '#7', type: 'feature', title: '登录页', status: 'in_progress' },
+  dirtyFiles: ['apps/web/src/main.tsx'],
   gaps: [
-    { code: 'UNREPORTED_COMMITS', blocking: true, message: '有新提交尚未回写到 REQ-7' },
-    { code: 'OPEN_TASKS', blocking: false, message: '未完成待办：t2 前端' },
+    { code: 'UNREPORTED_COMMITS', blocking: true, message: '有新提交尚未回写到 #7' },
+    { code: 'DIRTY_WORKTREE', blocking: false, message: '工作区还有未提交文件' },
   ],
 }
 
@@ -101,31 +101,30 @@ test('pre-edit 在 CLI 失败时放行并提示无法检查', async (t) => {
   assert.match(output.hookSpecificOutput.additionalContext, /服务不可达/)
 })
 
-test('stop 存在阻塞缺项时要求继续一次，已继续过则放行', async (t) => {
+test('stop 存在阻塞缺项时要求继续一次，非阻塞未提交提示不阻断，已继续过则放行', async (t) => {
   const { run } = await setup(t)
   const output = run('stop', { stop_hook_active: false }, TRACKED)
   assert.equal(output.decision, 'block')
-  assert.match(output.reason, /有新提交尚未回写到 REQ-7/)
-  assert.doesNotMatch(output.reason, /未完成待办/, '非阻塞提示不应阻止结束')
+  assert.match(output.reason, /有新提交尚未回写到 #7/)
+  assert.doesNotMatch(output.reason, /未提交文件/, '非阻塞提示不应阻止结束')
   assert.equal(run('stop', { stop_hook_active: true }, TRACKED), null)
   assert.equal(run('stop', {}, { ...TRACKED, gaps: [] }), null)
   assert.equal(run('stop', {}, { binding: 'none', gaps: [] }), null)
 })
 
-test('post-bash 在 git push 后自动关联提交，在 git commit 后提醒勾选待办', async (t) => {
+test('post-bash 在 git push 后自动关联提交，git commit 不再打断提醒', async (t) => {
   const { run, calls } = await setup(t)
   const pushed = run('post-bash', { tool_input: { command: 'git push origin main' } }, TRACKED)
   assert.match(pushed.hookSpecificOutput.additionalContext, /abc1234/)
   assert.match(calls(), /work link --json/)
-  const committed = run('post-bash', { tool_input: { command: 'git add . && git commit -m "x"' } }, TRACKED)
-  assert.match(committed.hookSpecificOutput.additionalContext, /work task done/)
+  assert.equal(run('post-bash', { tool_input: { command: 'git add . && git commit -m "x"' } }, TRACKED), null)
   assert.equal(run('post-bash', { tool_input: { command: 'pnpm test' } }, TRACKED), null)
 })
 
 test('session-start 注入事项摘要；DEVOPS_HOOKS_DISABLED 时完全跳过', async (t) => {
   const { run } = await setup(t)
   const output = run('session-start', { source: 'startup' }, TRACKED)
-  assert.match(output.hookSpecificOutput.additionalContext, /REQ-7 登录页/)
+  assert.match(output.hookSpecificOutput.additionalContext, /#7 登录页/)
   assert.equal(run('session-start', {}, TRACKED, { DEVOPS_HOOKS_DISABLED: '1' }), null)
 })
 

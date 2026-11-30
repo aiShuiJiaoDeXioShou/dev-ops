@@ -103,6 +103,32 @@ export async function gitChangedFiles(cwd: string, baseSha: string): Promise<str
 }
 
 /**
+ * 读取相对基线的精简 diff 统计摘要（包含工作区改动），用于真实落账。
+ * @param cwd 工作目录。
+ * @param baseSha 绑定事项时记录的基线提交。
+ * @returns 类似 `3 files changed, 42 insertions(+), 5 deletions(-)` 的统计文本；无改动时返回 null。
+ */
+export async function gitDiffStat(cwd: string, baseSha: string): Promise<string | null> {
+  const output = await gitText(cwd, ['diff', '--shortstat', baseSha])
+  return output.length > 0 ? output : null
+}
+
+/**
+ * 列出工作区尚未提交的文件（含未跟踪文件），用于提示仍有未提交修改。
+ * @param cwd 工作目录。
+ * @returns 仓库相对路径列表。
+ */
+export async function gitDirtyFiles(cwd: string): Promise<string[]> {
+  const output = await gitText(cwd, ['status', '--porcelain'])
+  return output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line) => line.slice(2).trim())
+    .filter(Boolean)
+}
+
+/**
  * 把 Git 远端或网页地址归一化为 `host/owner/name`，用于比对仓库是否一致。
  * @param url HTTPS、SSH 或 scp 形式的地址。
  * @returns 小写、去掉协议、凭据和 `.git` 后缀的地址。
