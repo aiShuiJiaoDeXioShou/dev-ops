@@ -12,7 +12,7 @@ import { migrateDatabase } from '../../src/platform/database/migrate.ts'
 import { idempotencyRecord } from '../../src/platform/database/idempotency.tables.ts'
 import { team, teamMember } from '../../src/modules/identity/identity.tables.ts'
 import { project } from '../../src/modules/projects/projects.tables.ts'
-import { requirement } from '../../src/modules/requirements/requirements.tables.ts'
+import { workItem } from '../../src/modules/work-items/work-items.tables.ts'
 import { attachment } from '../../src/modules/attachments/attachments.tables.ts'
 import { activity } from '../../src/modules/collaboration/collaboration.tables.ts'
 import {
@@ -139,21 +139,21 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     },
   ])
 
-  async function createRequirementRow(targetProjectId: string, ownerUserId: string): Promise<string> {
-    const requirementId = randomUUID()
-    await app.db.insert(requirement).values({
-      id: requirementId,
+  async function createWorkItemRow(targetProjectId: string, ownerUserId: string): Promise<string> {
+    const workItemId = randomUUID()
+    await app.db.insert(workItem).values({
+      id: workItemId,
       team_id: teamId,
       project_id: targetProjectId,
       number: 1,
-      title: '附件需求',
-      content_mode: 'markdown',
-      content_markdown: '正文',
+      type: 'feature',
+      title: '附件事项',
+      description_markdown: '正文',
       created_by_user_id: ownerUserId,
     })
-    return requirementId
+    return workItemId
   }
-  const requirementId = await createRequirementRow(projectId, teamAdmin.userId)
+  const requirementId = await createWorkItemRow(projectId, teamAdmin.userId)
 
   const bindingPolicy = {
     maxFilesPerSubmit: config.ATTACHMENT_MAX_PER_SUBMIT,
@@ -261,7 +261,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
       bindAttachments(tx, {
         teamId,
         projectId,
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: requirementId,
         attachmentIds: [uploaded.attachment.id],
         actor: { userId: teamAdmin.userId },
@@ -274,14 +274,14 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     bindAttachments(tx, {
       teamId,
       projectId,
-      targetType: 'requirement',
+      targetType: 'work_item',
       targetId: requirementId,
       attachmentIds: [uploaded.attachment.id],
       actor: { userId: developer.userId },
       policy: bindingPolicy,
     }),
   )
-  const summaries = await listAttachmentsForTarget(app.db, 'requirement', requirementId)
+  const summaries = await listAttachmentsForTarget(app.db, 'work_item', requirementId)
   assert.equal(summaries.length, 1)
   assert.equal(summaries[0]?.id, uploaded.attachment.id)
   assert.equal(summaries[0]?.uploadedBy.userId, developer.userId)
@@ -293,7 +293,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
       bindAttachments(tx, {
         teamId,
         projectId,
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: requirementId,
         attachmentIds: [uploaded.attachment.id],
         actor: { userId: developer.userId },
@@ -334,7 +334,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
       bindAttachments(tx, {
         teamId: otherTeamId,
         projectId: otherProjectId,
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: otherTeamRequirementId,
         attachmentIds: [crossProjectTemp.attachment.id],
         actor: { userId: developer.userId },
@@ -407,7 +407,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
       bindAttachments(tx, {
         teamId,
         projectId,
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: requirementId,
         attachmentIds: [expired.attachment.id],
         actor: { userId: developer.userId },
@@ -428,7 +428,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
       bindAttachments(tx, {
         teamId,
         projectId,
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: requirementId,
         attachmentIds: [firstLimited.attachment.id, secondLimited.attachment.id],
         actor: { userId: developer.userId },
@@ -444,7 +444,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     bindAttachments(tx, {
       teamId,
       projectId,
-      targetType: 'requirement',
+      targetType: 'work_item',
       targetId: requirementId,
       attachmentIds: [removable.attachment.id],
       actor: { userId: developer.userId },
@@ -488,7 +488,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     bindAttachments(tx, {
       teamId,
       projectId,
-      targetType: 'requirement',
+      targetType: 'work_item',
       targetId: requirementId,
       attachmentIds: [ownedByDeveloper.attachment.id],
       actor: { userId: developer.userId },
@@ -499,7 +499,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     bindAttachments(tx, {
       teamId,
       projectId,
-      targetType: 'requirement',
+      targetType: 'work_item',
       targetId: requirementId,
       attachmentIds: [ownedByAdmin.attachment.id],
       actor: { userId: teamAdmin.userId },
@@ -511,7 +511,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
       unbindAttachments(tx, {
         teamId,
         projectId,
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: requirementId,
         keepAttachmentIds: [ownedByDeveloper.attachment.id],
         actor: { userId: developer.userId },
@@ -523,13 +523,13 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     unbindAttachments(tx, {
       teamId,
       projectId,
-      targetType: 'requirement',
+      targetType: 'work_item',
       targetId: requirementId,
       keepAttachmentIds: [],
       actor: { userId: teamAdmin.userId },
     }),
   )
-  const remaining = await listAttachmentsForTarget(app.db, 'requirement', requirementId)
+  const remaining = await listAttachmentsForTarget(app.db, 'work_item', requirementId)
   assert.equal(remaining.length, 0)
 
   // 清理任务：temp 超期记录与对象一起删除；removed 记录重试删除对象后清理记录。
@@ -572,7 +572,7 @@ test('附件上传、绑定、下载、删除、清理与权限矩阵', { timeou
     content_type: 'text/plain',
     sha256: createHash('sha256').update(removedBytes).digest('hex'),
     status: 'removed',
-    target_type: 'requirement',
+    target_type: 'work_item',
     target_id: requirementId,
     uploaded_by_user_id: developer.userId,
     bound_at: new Date(),

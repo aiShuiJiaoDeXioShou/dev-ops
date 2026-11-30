@@ -6,8 +6,7 @@
   },
   "headings": [],
   "tabs": [
-    "需求",
-    "Bug",
+    "事项",
     "代码",
     "PR",
     "流水线",
@@ -22,7 +21,7 @@
     "可用"
   ],
   "documentOverflow": false,
-  "interactiveCount": 29,
+  "interactiveCount": 28,
   "nonPointerControls": [],
   "smallTargets": [
     "项目",

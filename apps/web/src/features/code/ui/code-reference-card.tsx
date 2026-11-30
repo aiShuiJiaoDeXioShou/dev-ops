@@ -10,21 +10,19 @@ import { Button } from '@/shared/ui/controls/button'
 import { useToast } from '@/shared/ui/toast'
 import { CodeReferenceDialog } from './code-reference-dialog'
 
-type CodeReference = ApiSuccessData<'/api/v1/requirements/{requirementId}', 'get'>['linkedCodeReferences'][number]
+type CodeReference = ApiSuccessData<'/api/v1/work-items/{workItemId}', 'get'>['linkedCodeReferences'][number]
 
 /**
  * 在事项详情维护 Commit、Issue 和 PR 引用。
- * @param props 事项标识、项目、引用列表和写入权限。
+ * @param props 事项标识、所属项目、引用列表和写入权限。
  * @returns 带新增、刷新和移除操作的引用列表，移除时记录原因。
  */
 export function WorkItemCodeReferences({
-  kind,
   id,
   projectId,
   references,
   canWrite,
 }: {
-  kind: 'requirement' | 'bug'
   id: string
   projectId: string
   references: CodeReference[]
@@ -37,8 +35,8 @@ export function WorkItemCodeReferences({
   const create = useRef<HTMLButtonElement>(null)
   const invalidate = () =>
     Promise.all([
-      client.invalidateQueries({ queryKey: [kind === 'requirement' ? 'requirements' : 'bugs', 'detail', id] }),
-      client.invalidateQueries({ queryKey: ['collaboration', 'activities', kind, id] }),
+      client.invalidateQueries({ queryKey: ['work-items', 'detail', id] }),
+      client.invalidateQueries({ queryKey: ['collaboration', 'activities', 'work_item', id] }),
     ])
   const refresh = useMutation({
     mutationFn: (referenceId: string) => apiClient.refreshCodeReference(referenceId),
@@ -136,7 +134,6 @@ export function WorkItemCodeReferences({
       {editor && (
         <CodeReferenceDialog
           projectId={projectId}
-          targetType={kind}
           targetId={id}
           open
           onOpenChange={(open) => !open && setEditor(null)}

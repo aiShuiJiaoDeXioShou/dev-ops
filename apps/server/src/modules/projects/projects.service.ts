@@ -4,7 +4,6 @@ import { isUniqueViolation } from '../../platform/database/errors.ts'
 import { ApiError } from '../../platform/http/errors.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { appendActivity } from '../collaboration/collaboration.service.ts'
-import { validateWorkItemTemplate } from '../collaboration/work-item-plan.ts'
 import type { UpdateProjectBody } from './projects.schema.ts'
 import { isActiveTeamMember } from '../identity/identity.repository.ts'
 import { toTeamRole } from '../identity/identity.rules.ts'
@@ -296,10 +295,7 @@ export function createProjectsService(deps: ProjectsServiceDeps) {
   async function getProject(actor: SessionUser, projectId: string) {
     const row = await requireProjectAccess(actor, projectId)
     const [counts, owner] = await Promise.all([countsFor([projectId]), ownerRefFor(row.team_id, row.owner_user_id)])
-    return {
-      ...toView(row, counts.get(projectId) ?? { openRequirements: 0, openBugs: 0 }, owner),
-      workItemTemplates: row.work_item_templates,
-    }
+    return toView(row, counts.get(projectId) ?? { openRequirements: 0, openBugs: 0 }, owner)
   }
 
   async function updateProjectDetails(actor: SessionUser, projectId: string, input: UpdateProjectBody) {
@@ -319,14 +315,7 @@ export function createProjectsService(deps: ProjectsServiceDeps) {
       throw new ApiError(ERROR_CODES.PRECONDITION_FAILED, '项目负责人不是正常团队成员')
     }
 
-    const template = input.workItemTemplate
-      ? {
-          kind: input.workItemTemplate.kind,
-          nodes: validateWorkItemTemplate(input.workItemTemplate.kind, input.workItemTemplate.nodes),
-        }
-      : undefined
     const changes: Record<string, unknown> = {}
-    if (template) changes.workItemTemplate = { kind: template.kind, nodeCount: template.nodes.length }
     if (name !== undefined && name !== current.name) changes.name = [current.name, name]
     if (description !== undefined && description !== current.description)
       changes.description = [current.description, description]
@@ -336,9 +325,8 @@ export function createProjectsService(deps: ProjectsServiceDeps) {
     if (status !== undefined && status !== current.status) changes.status = [current.status, status]
 
     const row = await db.transaction(async (tx) => {
-      const { workItemTemplates } = await lockProjectForWrite(tx, projectId)
+      await lockProjectForWrite(tx, projectId)
       const updated = await updateProject(tx, projectId, input.version, {
-        workItemTemplates: template ? { ...workItemTemplates, [template.kind]: template.nodes } : undefined,
         name,
         description,
         ownerUserId: input.ownerUserId,
@@ -360,10 +348,7 @@ export function createProjectsService(deps: ProjectsServiceDeps) {
       return updated
     })
     const [counts, owner] = await Promise.all([countsFor([projectId]), ownerRefFor(row.team_id, row.owner_user_id)])
-    return {
-      ...toView(row, counts.get(projectId) ?? { openRequirements: 0, openBugs: 0 }, owner),
-      workItemTemplates: row.work_item_templates,
-    }
+    return toView(row, counts.get(projectId) ?? { openRequirements: 0, openBugs: 0 }, owner)
   }
 
   async function getStats(actor: SessionUser, projectId: string): Promise<ProjectCounts> {

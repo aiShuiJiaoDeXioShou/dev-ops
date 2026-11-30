@@ -1,0 +1,54 @@
+- main:
+  - button "项目"
+  - text: / 事项 dev-ops 平台 进行中
+  - button "项目设置"
+  - tablist "项目功能":
+    - tab "事项" [selected]
+    - tab "代码"
+    - tab "PR"
+    - tab "流水线"
+    - tab "产物与版本"
+    - tab "环境变量"
+  - group "事项类型筛选":
+    - button "全部 (3)" [pressed]
+    - button "需求 (1)"
+    - button "Bug (1)"
+    - button "杂项 (1)"
+  - combobox "事项状态":
+    - option "全部状态" [selected]
+    - option "待办"
+    - option "进行中"
+    - option "待验收"
+    - option "已完成"
+    - option "已取消"
+  - button "待验收 1"
+  - textbox "搜索事项"
+  - button "新建事项"
+  - table:
+    - rowgroup:
+      - row "事项 负责人 状态 更新时间":
+        - cell "事项"
+        - cell "负责人"
+        - cell "状态"
+        - cell "更新时间"
+    - rowgroup:
+      - row "#1 统一事项工作台与首屏截图画廊 1 1 2/2 管理员 待验收 2026/11/11 12:12":
+        - cell "#1 统一事项工作台与首屏截图画廊 1 1 2/2":
+          - button "#1 统一事项工作台与首屏截图画廊"
+          - text: 1 1 2/2
+        - cell "管理员"
+        - cell "待验收"
+        - cell "2026/11/11 12:12"
+      - row "#2 窄屏切换筛选条件后滚动位置偏移 管理员 进行中 2026/11/11 12:05":
+        - cell "#2 窄屏切换筛选条件后滚动位置偏移":
+          - button "#2 窄屏切换筛选条件后滚动位置偏移"
+        - cell "管理员"
+        - cell "进行中"
+        - cell "2026/11/11 12:05"
+      - row "#3 清理旧需求与 Bug 冗余迁移脚本 1/1 未指定 已完成 2026/11/11 12:00":
+        - cell "#3 清理旧需求与 Bug 冗余迁移脚本 1/1":
+          - button "#3 清理旧需求与 Bug 冗余迁移脚本"
+          - text: 1/1
+        - cell "未指定"
+        - cell "已完成"
+        - cell "2026/11/11 12:00"

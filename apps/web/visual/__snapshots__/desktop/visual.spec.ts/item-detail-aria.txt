@@ -1,0 +1,89 @@
+- dialog "事项详情":
+  - heading "事项详情" [level=2]
+  - button "全屏"
+  - button "返回列表"
+  - banner:
+    - text: "#1 需求 待验收 更新于 2026/11/11 12:12"
+    - heading "统一事项工作台与首屏截图画廊" [level=2]
+    - button "编辑"
+    - button "更多事项操作"
+  - region "事项进度与流转":
+    - list "状态进度":
+      - listitem: 待办
+      - listitem: 进行中
+      - listitem: 待验收
+      - listitem: 已完成
+    - button "验收通过"
+    - button "打回修改"
+  - region "验收证据与截图":
+    - heading "验证证据" [level=3]
+    - text: 第 1 轮验证 待验收 管理员 提交于 2026/11/11 12:10
+    - paragraph: 已完成统一事项列表、详情首屏画廊与一键验收交互。
+    - paragraph: 检查项
+    - list "验证检查项":
+      - listitem: pnpm ui:check 通过 · 0 新增违规
+      - listitem: pnpm --dir apps/web check 通过
+    - text: 代码变更证据（1 个提交） 8 files changed, +420 -180
+    - list "关联提交记录":
+      - listitem:
+        - code: 7918a5f
+        - text: "feat(web): 重构统一事项与首屏截图画廊 已推送"
+    - paragraph: 验证截图（1）
+    - button "放大查看截图 items-desktop-1440.png":
+      - img "items-desktop-1440.png"
+    - text: items-desktop-1440.png
+    - link "下载 items-desktop-1440.png":
+      - /url: /api/v1/attachments/99999999-9999-4999-8999-999999999991/download
+  - term: 负责人
+  - definition:
+    - button "负责人": 管理员
+  - term: 创建时间
+  - definition: 2026/11/11 11:50
+  - region "事项描述":
+    - heading "描述" [level=3]
+    - button "编辑描述"
+    - paragraph: 将原本分离的需求和 Bug 合并为统一事项，在详情首屏平铺展示最新验证证据、真实 Git 提交与截图画廊。
+  - region "待办清单":
+    - heading "待办清单2/2" [level=3]
+    - list:
+      - listitem:
+        - checkbox "统一 work-items 后端接口与平滑迁移" [checked]
+        - text: 统一 work-items 后端接口与平滑迁移
+        - button "移除待办 统一 work-items 后端接口与平滑迁移"
+      - listitem:
+        - checkbox "Web 首屏验证卡片与一键验收通过" [checked]
+        - text: Web 首屏验证卡片与一键验收通过
+        - button "移除待办 Web 首屏验证卡片与一键验收通过"
+    - textbox "新增待办事项"
+    - button "添加" [disabled]
+  - region "背景与设计稿附件":
+    - heading "背景与设计稿附件" [level=3]
+    - button "管理附件"
+    - paragraph: 暂无附件。
+  - region "代码引用":
+    - heading "代码引用" [level=3]
+    - button "添加引用"
+    - list:
+      - listitem:
+        - 'link "feat(web): 重构统一事项与首屏截图画廊"':
+          - /url: https://example.test/commit/7918a5f
+        - text: 正常
+        - 'button "编辑引用 feat(web): 重构统一事项与首屏截图画廊"'
+        - 'button "刷新引用 feat(web): 重构统一事项与首屏截图画廊"'
+        - 'button "移除引用 feat(web): 重构统一事项与首屏截图画廊"'
+  - region "关联事项":
+    - heading "关联事项" [level=3]
+    - button "关联事项"
+    - list "关联事项列表":
+      - listitem:
+        - link "#2 窄屏切换筛选条件后滚动位置偏移 进行中":
+          - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/items?openId=99999999-9999-4999-8999-999999999992
+          - text: "#2 Bug 窄屏切换筛选条件后滚动位置偏移 进行中"
+        - 'button "移除关联 #2"'
+  - tablist "评论与操作记录":
+    - tab "评论" [selected]
+    - tab "操作记录"
+  - tabpanel "评论":
+    - paragraph: 还没有评论。
+    - textbox "追加评论"
+    - button "发表评论"

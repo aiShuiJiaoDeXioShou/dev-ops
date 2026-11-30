@@ -15,7 +15,7 @@ import {
   type AttachmentRow,
   type AttachmentTransaction,
 } from './attachments.repository.ts'
-import type { AttachmentTargetType } from './attachments.tables.ts'
+import type { AttachmentKind, AttachmentStage, AttachmentTargetType } from './attachments.tables.ts'
 import type { AttachmentSummary } from './attachments.view.ts'
 import { toAttachmentSummary } from './attachments.view.ts'
 
@@ -45,6 +45,10 @@ export type AttachmentBindRequest = (
   targetId: string
   /** 本次请求新增的临时附件标识，不是最终集合。 */
   attachmentIds: string[]
+  /** 可选覆盖附件所属阶段（context / verification）。 */
+  stage?: AttachmentStage
+  /** 可选覆盖附件用途分类。 */
+  kind?: AttachmentKind
   actor: AttachmentBindingActor
   policy: AttachmentBindingPolicy
   /** 当前时间；测试可注入固定值，默认取系统时间。 */
@@ -148,6 +152,8 @@ export async function bindAttachments(
       attachmentId,
       targetType: request.targetType,
       targetId: request.targetId,
+      ...(request.stage === undefined ? {} : { stage: request.stage }),
+      ...(request.kind === undefined ? {} : { kind: request.kind }),
     })
     if (!bound) throw new ApiError(ERROR_CODES.ATTACHMENT_STATE_CONFLICT, CONCURRENT_STATE_MESSAGE)
     result.push(bound)

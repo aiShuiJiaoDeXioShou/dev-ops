@@ -11,13 +11,12 @@
   "tabs": [
     "基本资料",
     "代码仓库",
-    "项目服务",
-    "流程模板"
+    "项目服务"
   ],
   "rows": 0,
   "statusTexts": [],
   "documentOverflow": false,
-  "interactiveCount": 32,
+  "interactiveCount": 31,
   "nonPointerControls": [],
   "smallTargets": [
     "[audit] 权限测试项目",

@@ -6,10 +6,9 @@ import { ApiError } from '../../platform/http/errors.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { validatePage } from '../../platform/http/pagination.ts'
 import { appendActivity } from '../collaboration/collaboration.service.ts'
-import { findBugSummaryById } from '../bugs/bugs.repository.ts'
 import type { SessionUser } from '../identity/identity.session.ts'
 import { findProjectServiceById } from '../projects/projects.repository.ts'
-import { findRequirementSummaryById } from '../requirements/requirements.repository.ts'
+import { findWorkItemSummaryById } from '../work-items/work-items.repository.ts'
 import { createProjectAccess } from './delivery.access.ts'
 import { createArtifactUseCases } from './delivery.artifact.service.ts'
 import {
@@ -186,11 +185,8 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
     return service
   }
 
-  async function loadTarget(targetType: string, targetId: string) {
-    const summary =
-      targetType === 'requirement'
-        ? await findRequirementSummaryById(db, targetId)
-        : await findBugSummaryById(db, targetId)
+  async function loadTarget(_targetType: string, targetId: string) {
+    const summary = await findWorkItemSummaryById(db, targetId)
     if (!summary) throw new ApiError(ERROR_CODES.VALIDATION_ERROR, '关联事项不存在')
     return summary
   }
@@ -545,9 +541,8 @@ export function createDeliveryService(deps: DeliveryServiceDeps) {
     const existing = await findBuildById(db, buildId)
     if (!existing) throw new ApiError(ERROR_CODES.NOT_FOUND, '构建记录不存在')
     const context = await requireProject(actor, existing.project_id, true)
-    const link = await findTarget(db, buildId, 'requirement', targetId)
-    const bugLink = link ?? (await findTarget(db, buildId, 'bug', targetId))
-    if (!bugLink) throw new ApiError(ERROR_CODES.NOT_FOUND, '关联不存在')
+    const link = await findTarget(db, buildId, 'work_item', targetId)
+    if (!link) throw new ApiError(ERROR_CODES.NOT_FOUND, '关联不存在')
     const trimmedReason = validateReason(reason)
     await db.transaction(async (tx) => {
       await lockProjectForWrite(tx, existing.project_id)

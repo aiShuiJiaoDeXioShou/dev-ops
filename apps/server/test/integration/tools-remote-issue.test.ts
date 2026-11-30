@@ -16,7 +16,7 @@ test('T045 远端写：能力授权、远端 Issue 与评论', { timeout: 60_000
 
   const body = {
     repositoryId,
-    bugId: randomUUID(),
+    workItemId: randomUUID(),
     title: '远端 Issue 验收',
     body: '由平台创建',
   }

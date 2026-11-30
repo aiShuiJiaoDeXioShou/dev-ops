@@ -1,15 +1,22 @@
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { RequestError } from '@dev-ops/api-client'
+import { createIdempotencyKey, RequestError } from '@dev-ops/api-client'
 import { ChevronRight, Link2, Unlink2 } from 'lucide-react'
 import { Link } from 'react-router'
-import { bugQueryOptions } from '@/features/bugs/api/queries'
-import { BUG_STATUS_LABELS, bugStatusTone } from '@/features/bugs/model/labels'
-import { requirementQueryOptions } from '@/features/requirements/api/queries'
-import { REQUIREMENT_STATUS_LABELS, requirementStatusTone } from '@/features/requirements/model/labels'
 import { apiClient } from '@/shared/api/client'
 import { describeRequestError } from '@/shared/api/errors'
-import { Button } from '@/shared/ui/controls/button'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/shared/ui/controls/alert-dialog'
+import { Badge } from '@/shared/ui/controls/badge'
+import { Button, buttonVariants } from '@/shared/ui/controls/button'
 import {
   Dialog,
   DialogClose,
@@ -23,123 +30,153 @@ import {
 } from '@/shared/ui/controls/dialog'
 import { FormField } from '@/shared/ui/controls/form-field'
 import { Input } from '@/shared/ui/controls/input'
-import { StatusBadge } from '@/shared/ui/status-badge'
+import { StatusBadge, type StatusTone } from '@/shared/ui/status-badge'
 import { useToast } from '@/shared/ui/toast'
-import { RemoveWorkItemRelation } from './remove-work-item-relation'
 
-type WorkItemKind = 'bug' | 'requirement'
-type WorkItem = { id: string; number: number; title: string; status: string }
-type Source = { id: string; projectId: string } & ({ kind: 'bug'; version: number } | { kind: 'requirement' })
-type LinkInput = { bugId: string; requirementId: string; version: number }
-type CandidatePage = { items: Array<WorkItem & { version: number }>; total: number; pageSize: number }
+interface LinkedItemSummary {
+  id: string
+  number: number
+  type: 'feature' | 'bug' | 'chore'
+  title: string
+  status: string
+}
+
+interface CandidatePage {
+  items: LinkedItemSummary[]
+  total: number
+  pageSize: number
+}
 
 const PAGE_SIZE = 20
 const SEARCH_DELAY_MS = 250
 // 弹窗的全局按钮最小宽度用于底部主操作。候选项和分页按钮按内容定宽。
 const COMPACT_DIALOG_BUTTON = 'min-w-0! px-3!'
 
-function workItemNumber(kind: WorkItemKind, number: number) {
-  return kind === 'bug' ? `BUG-${number}` : `#${number}`
+const TYPE_LABELS: Record<LinkedItemSummary['type'], string> = {
+  feature: '需求',
+  bug: 'Bug',
+  chore: '杂项',
 }
 
-function workItemStatusLabel(kind: WorkItemKind, status: string) {
-  const labels = kind === 'bug' ? BUG_STATUS_LABELS : REQUIREMENT_STATUS_LABELS
-  return labels[status] ?? status
+const STATUS_LABELS: Record<string, string> = {
+  todo: '待办',
+  in_progress: '进行中',
+  in_review: '待验收',
+  done: '已完成',
+  cancelled: '已取消',
 }
 
-function WorkItemLabel({ kind, item }: { kind: WorkItemKind; item: WorkItem }) {
-  const tone = kind === 'bug' ? bugStatusTone(item.status) : requirementStatusTone(item.status)
+function statusTone(status: string): StatusTone {
+  switch (status) {
+    case 'in_progress':
+      return 'info'
+    case 'in_review':
+      return 'warning'
+    case 'done':
+      return 'success'
+    default:
+      return 'neutral'
+  }
+}
+
+function LinkedWorkItemLabel({ item }: { item: LinkedItemSummary }) {
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-      <span className="shrink-0 text-xs font-medium text-muted-foreground">{workItemNumber(kind, item.number)}</span>
+      <span className="shrink-0 text-xs font-medium text-muted-foreground">#{item.number}</span>
+      <Badge variant={item.type === 'bug' ? 'destructive' : 'secondary'}>{TYPE_LABELS[item.type]}</Badge>
       <span className="min-w-0 flex-1 text-sm wrap-anywhere">{item.title}</span>
-      <StatusBadge tone={tone}>{workItemStatusLabel(kind, item.status)}</StatusBadge>
+      <StatusBadge tone={statusTone(item.status)}>{STATUS_LABELS[item.status] ?? item.status}</StatusBadge>
     </div>
   )
 }
 
 function LinkWorkItemDialog({
-  source,
-  kind,
+  projectId,
+  sourceId,
+  version,
   items,
   trigger,
   onClose,
 }: {
-  source: Source
-  kind: WorkItemKind
-  items: readonly WorkItem[]
+  projectId: string
+  sourceId: string
+  version: number
+  items: readonly LinkedItemSummary[]
   trigger: RefObject<HTMLButtonElement | null>
   onClose: () => void
 }) {
-  const { projectId } = source
-  const target = kind === 'bug' ? ' Bug' : '需求'
   const inputId = useId()
   const queryClient = useQueryClient()
   const { showToast } = useToast()
   const [input, setInput] = useState('')
   const [filters, setFilters] = useState({ search: '', page: 1 })
-  // 支持粘贴列表里显示的 #编号或 BUG-编号，普通标题原样交给服务端搜索。
-  const term = input.trim().replace(/^(?:BUG-|#)\s*(?=\d+$)/i, '')
+  // 支持直接输入 #编号，其余文本交给服务端按标题/编号检索。
+  const term = input.trim().replace(/^#\s*(?=\d+$)/, '')
+
   useEffect(() => {
     if (term === filters.search) return
     const timer = window.setTimeout(() => setFilters({ search: term, page: 1 }), SEARCH_DELAY_MS)
     return () => window.clearTimeout(timer)
   }, [term, filters.search])
 
-  const candidateKey = ['collaboration', 'link-candidates', projectId, kind]
+  const candidateKey = ['collaboration', 'link-candidates', projectId]
   const candidates = useQuery<CandidatePage>({
     queryKey: [...candidateKey, filters],
     queryFn: async ({ signal }) => {
-      const query = { ...filters, pageSize: PAGE_SIZE }
-      const response =
-        kind === 'bug'
-          ? await apiClient.listBugs(projectId, query, { signal })
-          : await apiClient.listRequirements(projectId, query, { signal })
-      return response.data
+      const response = await apiClient.listWorkItems(
+        projectId,
+        {
+          ...(filters.search ? { search: filters.search } : {}),
+          page: filters.page,
+          pageSize: PAGE_SIZE,
+        },
+        { signal },
+      )
+      return {
+        items: response.data.items.filter((item) => item.id !== sourceId),
+        total: response.data.total,
+        pageSize: response.data.pageSize,
+      }
     },
   })
-  const refreshRequirement = (requirementId: string) =>
-    Promise.all([
-      queryClient.invalidateQueries({ queryKey: requirementQueryOptions(requirementId).queryKey }),
-      queryClient.invalidateQueries({ queryKey: ['requirements', 'list', projectId] }),
-    ])
+
   const link = useMutation({
-    mutationFn: ({ bugId, requirementId, version }: LinkInput) =>
-      apiClient.linkBugRequirement(bugId, { requirementId, version }),
-    onSuccess: async (response, relation) => {
-      queryClient.setQueryData(bugQueryOptions(relation.bugId).queryKey, response)
+    mutationFn: (targetItemId: string) =>
+      apiClient.linkWorkItem(sourceId, { version, targetItemId }, { idempotencyKey: createIdempotencyKey() }),
+    onSuccess: async (response, targetId) => {
+      queryClient.setQueryData(['work-items', 'detail', sourceId], response)
       await Promise.all([
-        refreshRequirement(relation.requirementId),
-        queryClient.invalidateQueries({ queryKey: ['collaboration', 'activities', 'bug', relation.bugId] }),
+        queryClient.invalidateQueries({ queryKey: ['work-items', 'detail', targetId] }),
+        queryClient.invalidateQueries({ queryKey: ['work-items', 'list', projectId] }),
+        queryClient.invalidateQueries({ queryKey: ['collaboration', 'activities', 'work_item', sourceId] }),
       ])
-      showToast(`已关联${target}。`, 'success')
+      showToast('已关联事项。', 'success')
       onClose()
     },
-    onError: async (cause, relation) => {
-      if (!(cause instanceof RequestError)) return
-      if (cause.serverCode !== 'VERSION_CONFLICT' && cause.serverCode !== 'DUPLICATE_RELATION') return
-      // 版本冲突和并发重复关联都需要刷新，才能以当前版本重试或标记已关联。
-      await Promise.all([
-        refreshRequirement(relation.requirementId),
-        queryClient.invalidateQueries({ queryKey: bugQueryOptions(relation.bugId).queryKey }),
-        queryClient.invalidateQueries({ queryKey: candidateKey }),
-      ])
+    onError: async (cause) => {
+      if (
+        cause instanceof RequestError &&
+        (cause.serverCode === 'VERSION_CONFLICT' || cause.serverCode === 'DUPLICATE_RELATION')
+      ) {
+        await queryClient.invalidateQueries({ queryKey: ['work-items', 'detail', sourceId] })
+      }
     },
   })
+
   const linkedIds = new Set(items.map((item) => item.id))
   const isSearching = filters.search !== term || candidates.isFetching || candidates.isPending
   const page = candidates.data
   const totalPages = page ? Math.ceil(page.total / page.pageSize) : 0
-  const changePage = (page: number) => {
+  const changePage = (nextPage: number) => {
     link.reset()
-    setFilters({ ...filters, page })
+    setFilters({ ...filters, page: nextPage })
   }
 
   let results: ReactNode
   if (isSearching) {
     results = (
       <p role="status" className="py-3 text-sm text-muted-foreground">
-        正在查找{target}…
+        正在查找事项…
       </p>
     )
   } else if (candidates.isError) {
@@ -156,15 +193,15 @@ function LinkWorkItemDialog({
   } else if (!page?.items.length) {
     results = (
       <p role="status" className="py-3 text-sm text-muted-foreground">
-        {term ? `没有找到匹配的${target}。` : `当前项目还没有${target}。`}
+        {term ? '没有找到匹配的事项。' : '当前项目没有其他可关联事项。'}
       </p>
     )
   } else {
     results = (
-      <ul className="divide-y divide-border rounded-lg border border-border" aria-label={`可关联的${target}`}>
+      <ul className="divide-y divide-border rounded-lg border border-border" aria-label="可关联的事项">
         {page.items.map((item) => (
           <li key={item.id} className="flex min-w-0 items-center gap-2 px-3 py-2">
-            <WorkItemLabel kind={kind} item={item} />
+            <LinkedWorkItemLabel item={item} />
             {linkedIds.has(item.id) ? (
               <span className="shrink-0 text-xs text-muted-foreground">已关联</span>
             ) : (
@@ -173,15 +210,9 @@ function LinkWorkItemDialog({
                 variant="outline"
                 size="sm"
                 className={COMPACT_DIALOG_BUTTON}
-                aria-label={`关联 ${workItemNumber(kind, item.number)} ${item.title}`}
+                aria-label={`关联 #${item.number} ${item.title}`}
                 disabled={link.isPending}
-                onClick={() =>
-                  link.mutate(
-                    source.kind === 'bug'
-                      ? { bugId: source.id, requirementId: item.id, version: source.version }
-                      : { bugId: item.id, requirementId: source.id, version: item.version },
-                  )
-                }
+                onClick={() => link.mutate(item.id)}
               >
                 关联
               </Button>
@@ -209,15 +240,15 @@ function LinkWorkItemDialog({
       }}
     >
       <DialogFormHeader>
-        <DialogTitle>关联已有{target}</DialogTitle>
-        <DialogDescription>在当前项目中选择要关联的{target}。</DialogDescription>
+        <DialogTitle>关联已有事项</DialogTitle>
+        <DialogDescription>在当前项目中选择要双向关联的事项。</DialogDescription>
       </DialogFormHeader>
       <div className="shrink-0 px-4 pt-4 sm:px-6">
-        <FormField label={`搜索${target}`} htmlFor={inputId}>
+        <FormField label="搜索事项" htmlFor={inputId}>
           <Input
             id={inputId}
             type="search"
-            placeholder="输入编号或标题"
+            placeholder="输入 #编号 或标题"
             maxLength={200}
             value={input}
             disabled={link.isPending}
@@ -280,46 +311,68 @@ function LinkWorkItemDialog({
 }
 
 /**
- * 展示当前事项的关联列表，有写权限的成员可关联同项目已有事项并记录移除原因。
- * @param props 当前事项、对端摘要与写权限。
- * @returns 指向对端详情的链接、搜索弹窗和移除确认。
+ * 展示当前事项的双向关联列表，有写权限的成员可添加或移除关联。
+ * @param props 当前事项标识、版本号、所属项目、关联摘要列表与写权限。
+ * @returns 指向对端事项详情的链接列表、搜索弹窗与移除确认弹窗。
  */
 export function WorkItemLinks({
-  source,
+  projectId,
+  workItemId,
+  version,
   items,
   canWrite,
 }: {
-  source: Source
-  items: readonly WorkItem[]
+  projectId: string
+  workItemId: string
+  version: number
+  items: readonly LinkedItemSummary[]
   canWrite: boolean
 }) {
   const [open, setOpen] = useState(false)
-  const [removal, setRemoval] = useState<{ item: WorkItem; trigger: HTMLButtonElement } | null>(null)
+  const [removal, setRemoval] = useState<{ item: LinkedItemSummary; trigger: HTMLButtonElement } | null>(null)
   const client = useQueryClient()
   const { showToast } = useToast()
   const trigger = useRef<HTMLButtonElement>(null)
   const titleId = useId()
-  const kind = source.kind === 'bug' ? 'requirement' : 'bug'
-  const target = kind === 'bug' ? ' Bug' : '需求'
-  const path = `/projects/${source.projectId}/${kind === 'bug' ? 'bugs' : 'requirements'}`
+  const basePath = `/projects/${projectId}/items`
+
+  const unlinkMutation = useMutation({
+    mutationFn: (targetItemId: string) =>
+      apiClient.unlinkWorkItem(workItemId, targetItemId, { version }, { idempotencyKey: createIdempotencyKey() }),
+    onSuccess: async (result, targetItemId) => {
+      client.setQueryData(['work-items', 'detail', workItemId], result)
+      await Promise.all([
+        client.invalidateQueries({ queryKey: ['work-items', 'detail', targetItemId] }),
+        client.invalidateQueries({ queryKey: ['work-items', 'list', projectId] }),
+        client.invalidateQueries({ queryKey: ['collaboration', 'activities', 'work_item', workItemId] }),
+      ])
+      setRemoval(null)
+      showToast('关联已移除。', 'success')
+    },
+    onError: (cause: unknown) => {
+      showToast(describeRequestError(cause).description, 'error')
+    },
+  })
+
   return (
     <section className="space-y-2" aria-labelledby={titleId}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={titleId} className="text-sm font-semibold">
-          关联{target}
+          关联事项
         </h3>
         {canWrite && (
           <Dialog open={open} onOpenChange={setOpen}>
             <DialogTrigger asChild>
               <Button ref={trigger} type="button" variant="outline" size="sm" className="pointer-coarse:min-h-11">
                 <Link2 className="size-4" aria-hidden="true" />
-                关联已有{target}
+                关联事项
               </Button>
             </DialogTrigger>
             {open && (
               <LinkWorkItemDialog
-                source={source}
-                kind={kind}
+                projectId={projectId}
+                sourceId={workItemId}
+                version={version}
                 items={items}
                 trigger={trigger}
                 onClose={() => setOpen(false)}
@@ -329,15 +382,15 @@ export function WorkItemLinks({
         )}
       </div>
       {items.length ? (
-        <ul className="divide-y divide-border rounded-lg border border-border" aria-label={`关联${target}列表`}>
+        <ul className="divide-y divide-border rounded-lg border border-border" aria-label="关联事项列表">
           {items.map((item) => (
             <li key={item.id} className="flex min-w-0 items-center">
               <Link
-                to={`${path}?openId=${encodeURIComponent(item.id)}`}
-                aria-label={`${workItemNumber(kind, item.number)} ${item.title} ${workItemStatusLabel(kind, item.status)}`}
+                to={`${basePath}?openId=${encodeURIComponent(item.id)}`}
+                aria-label={`#${item.number} ${item.title} ${STATUS_LABELS[item.status] ?? item.status}`}
                 className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-3 py-2 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
-                <WorkItemLabel kind={kind} item={item} />
+                <LinkedWorkItemLabel item={item} />
                 <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
               </Link>
               {canWrite && (
@@ -346,7 +399,7 @@ export function WorkItemLinks({
                   size="icon"
                   variant="ghost"
                   className="work-item-icon-button mr-1"
-                  aria-label={`移除关联 ${workItemNumber(kind, item.number)}`}
+                  aria-label={`移除关联 #${item.number}`}
                   onClick={(event) => setRemoval({ item, trigger: event.currentTarget })}
                 >
                   <Unlink2 aria-hidden="true" />
@@ -356,31 +409,41 @@ export function WorkItemLinks({
           ))}
         </ul>
       ) : (
-        <p className="text-sm text-muted-foreground">暂无关联{target}。</p>
+        <p className="text-sm text-muted-foreground">暂无关联事项。</p>
       )}
       {removal && (
-        <RemoveWorkItemRelation
-          title={`移除关联「${removal.item.title}」？`}
-          description="需求与 Bug 两边的关联列表会同时更新，移除原因会写入 Bug 操作记录。"
-          focusTarget={() => (removal.trigger.isConnected ? removal.trigger : trigger.current)}
-          onClose={() => setRemoval(null)}
-          onRemove={async (reason) => {
-            const bugId = source.kind === 'bug' ? source.id : removal.item.id
-            const requirementId = source.kind === 'requirement' ? source.id : removal.item.id
-            const bug = await apiClient.getBug(bugId)
-            const result = await apiClient.unlinkBugRequirement(bugId, requirementId, {
-              version: bug.data.version,
-              reason,
-            })
-            client.setQueryData(bugQueryOptions(bugId).queryKey, result)
-            await Promise.all([
-              client.invalidateQueries({ queryKey: requirementQueryOptions(requirementId).queryKey }),
-              client.invalidateQueries({ queryKey: ['requirements', 'list', source.projectId] }),
-              client.invalidateQueries({ queryKey: ['collaboration', 'activities', 'bug', bugId] }),
-            ])
-            showToast('关联已移除。', 'success')
+        <AlertDialog
+          open
+          onOpenChange={(next) => {
+            if (!next && !unlinkMutation.isPending) {
+              const focusBack = removal.trigger.isConnected ? removal.trigger : trigger.current
+              setRemoval(null)
+              requestAnimationFrame(() => focusBack?.focus({ preventScroll: true }))
+            }
           }}
-        />
+        >
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>
+                移除关联「#{removal.item.number} {removal.item.title}」？
+              </AlertDialogTitle>
+              <AlertDialogDescription>两边的关联列表会同时更新。</AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={unlinkMutation.isPending}>取消</AlertDialogCancel>
+              <AlertDialogAction
+                className={buttonVariants({ variant: 'destructive' })}
+                disabled={unlinkMutation.isPending}
+                onClick={(event) => {
+                  event.preventDefault()
+                  unlinkMutation.mutate(removal.item.id)
+                }}
+              >
+                {unlinkMutation.isPending ? '移除中…' : '确认移除'}
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       )}
     </section>
   )

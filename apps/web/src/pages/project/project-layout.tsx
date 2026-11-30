@@ -12,8 +12,7 @@ import { PageError } from '@/shared/ui/page-state'
 
 const STATUS_LABELS = { active: '进行中', paused: '暂停', ended: '已结束' } as const
 const tabs = [
-  { slug: 'requirements', label: '需求' },
-  { slug: 'bugs', label: 'Bug' },
+  { slug: 'items', label: '事项' },
   { slug: 'code', label: '代码' },
   { slug: 'prs', label: 'PR' },
   { slug: 'pipelines', label: '流水线' },
@@ -43,7 +42,7 @@ export function Component() {
   const detail = project.data.data
   const activeTab =
     tabs.find((tab) => location.pathname.endsWith(`/${tab.slug}`) || location.pathname.includes(`/${tab.slug}/`))
-      ?.slug ?? 'requirements'
+      ?.slug ?? 'items'
   return (
     <>
       <header className="project-header">
@@ -58,7 +57,7 @@ export function Component() {
             项目
           </Button>
           <span>/</span>
-          <span>{tabs.find((tab) => tab.slug === activeTab)?.label ?? '需求'}</span>
+          <span>{tabs.find((tab) => tab.slug === activeTab)?.label ?? '事项'}</span>
         </div>
         <div className="row spread">
           <div className="project-title">

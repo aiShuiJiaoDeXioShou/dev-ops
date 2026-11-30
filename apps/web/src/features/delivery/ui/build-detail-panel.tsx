@@ -130,15 +130,13 @@ export function BuildDetailPanel({ buildId }: { buildId: string }) {
       <section className="dlv-detail-group" aria-label="关联事项">
         <h4>关联事项（{build.targets.length}）</h4>
         {build.targets.length === 0 ? (
-          <p className="text-sm text-muted-foreground">尚未关联需求或 Bug。</p>
+          <p className="text-sm text-muted-foreground">尚未关联事项。</p>
         ) : (
           <ul className="dlv-detail-cards">
             {build.targets.map((target) => (
               <li key={target.id} className="dlv-detail-card">
                 <div className="flex flex-wrap items-center gap-2">
-                  <Badge variant={target.targetType === 'requirement' ? 'secondary' : 'destructive'}>
-                    {target.targetType === 'requirement' ? '需求' : 'Bug'}
-                  </Badge>
+                  <Badge variant="secondary">事项</Badge>
                   <span className="font-medium text-foreground">
                     #{target.number} {target.title}
                   </span>

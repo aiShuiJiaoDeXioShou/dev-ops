@@ -5,7 +5,6 @@ import { resolvePagination, type GlobalOptions } from '../lib/config.ts'
 import type { CliContext } from '../lib/context.ts'
 import { confirmDangerous } from '../lib/confirm.ts'
 import { CliError } from '../lib/errors.ts'
-import { checkedBody, readJsonFile } from '../lib/api-command.ts'
 import { registerProjectManagement } from './project-management.ts'
 
 /** 项目状态，与平台契约一致。 */
@@ -40,7 +39,6 @@ interface ProjectCreateOptions {
 }
 
 interface ProjectUpdateOptions {
-  templateFile?: string
   name?: string
   description?: string
   owner?: string
@@ -137,7 +135,7 @@ async function fetchAllPages<T>(fetchPage: (page: number) => Promise<ListResult<
 }
 
 /**
- * 注册 `devops project` 命令组：项目查询、创建编辑、服务、流程模板、回收站及仓库关联。
+ * 注册 `devops project` 命令组：项目查询、创建编辑、服务、回收站及仓库关联。
  * @param program 根命令，用于挂载命令组。
  * @param context CLI 执行上下文，提供环境与输出通道。
  * @returns 无返回值；命令仅注册动作，解析时再解析认证配置并发起请求。
@@ -229,7 +227,6 @@ export function registerProjectCommands(program: Command, context: CliContext): 
     .option('--status <status>', '新的项目状态：active、paused 或 ended')
     .option('--reason <reason>', '状态变更原因，必须与 --status 一起使用')
     .option('--expected-version <version>', '期望的项目版本号，用于乐观锁校验')
-    .option('--template-file <path>', '流程模板 JSON，含 kind 与 nodes；- 表示标准输入')
     .action(async (projectId: string, _options: unknown, command: Command) => {
       const globals = globalsOf(command)
       const options = command.opts<ProjectUpdateOptions>()
@@ -238,7 +235,6 @@ export function registerProjectCommands(program: Command, context: CliContext): 
       const ownerUserId = optionalText(options.owner)
       const rawStatus = optionalText(options.status)
       const reason = optionalText(options.reason)
-      const template = options.templateFile ? await readJsonFile(options.templateFile, command, context) : undefined
       const expectedVersion =
         options.expectedVersion === undefined
           ? undefined
@@ -255,14 +251,8 @@ export function registerProjectCommands(program: Command, context: CliContext): 
         }
         statusReason = reason
       }
-      if (
-        name === undefined &&
-        description === undefined &&
-        ownerUserId === undefined &&
-        status === undefined &&
-        template === undefined
-      ) {
-        throw new CliError('至少需要提供一个更新字段：--name、--description、--owner、--status 或 --template-file', 2, {
+      if (name === undefined && description === undefined && ownerUserId === undefined && status === undefined) {
+        throw new CliError('至少需要提供一个更新字段：--name、--description、--owner 或 --status', 2, {
           code: 'NO_UPDATE_FIELDS',
         })
       }
@@ -276,12 +266,6 @@ export function registerProjectCommands(program: Command, context: CliContext): 
         ...(ownerUserId === undefined ? {} : { ownerUserId }),
         ...(status === undefined ? {} : { status }),
         ...(statusReason === undefined ? {} : { statusReason }),
-      }
-      if (template !== undefined) {
-        body.workItemTemplate = checkedBody('/api/v1/projects/{projectId}/update', {
-          version,
-          workItemTemplate: template,
-        }).workItemTemplate
       }
       const result = await business.client.updateProject(projectId, body, writeOptions(globals))
       printBusinessResult(context, globals, result)

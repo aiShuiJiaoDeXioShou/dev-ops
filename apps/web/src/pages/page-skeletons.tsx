@@ -89,36 +89,18 @@ export function ProjectListPageSkeleton({ delay }: { delay?: number }) {
 }
 
 /**
- * 项目需求列表专属骨架：状态筛选 + 搜索 + 新建按钮 + 4 列事项表格。
+ * 项目统一事项列表专属骨架：类型分段与状态筛选 + 搜索 + 新建按钮 + 4 列事项表格。
  * @param props.delay 延迟时长（毫秒）。
- * @returns 贴合需求工作区表格的骨架。
+ * @returns 贴合事项工作区表格的骨架。
  */
-export function RequirementsPageSkeleton({ delay }: { delay?: number }) {
+export function WorkItemsPageSkeleton({ delay }: { delay?: number }) {
   return (
     <TableSkeleton
-      label="需求列表加载中"
+      label="事项列表加载中"
       delay={delay}
       toolbar
       rows={7}
-      columns={['46%', '18%', '18%', '18%']}
-      className="project-tab-panel"
-    />
-  )
-}
-
-/**
- * 项目 Bug 列表专属骨架：状态筛选 + 搜索 + 新建按钮 + 4 列缺陷表格。
- * @param props.delay 延迟时长（毫秒）。
- * @returns 贴合 Bug 工作区表格的骨架。
- */
-export function BugsPageSkeleton({ delay }: { delay?: number }) {
-  return (
-    <TableSkeleton
-      label="Bug 列表加载中"
-      delay={delay}
-      toolbar
-      rows={7}
-      columns={['46%', '18%', '18%', '18%']}
+      columns={['48%', '18%', '16%', '18%']}
       className="project-tab-panel"
     />
   )
@@ -326,18 +308,17 @@ export function EnvironmentPageSkeleton({ delay }: { delay?: number }) {
  * @returns 子页专属骨架。
  */
 function ProjectSubpageSkeleton({ pathname }: { pathname: string }) {
-  if (/\/projects\/[^/]+\/bugs(?:\/|$)/.test(pathname)) return <BugsPageSkeleton delay={0} />
   if (/\/projects\/[^/]+\/code(?:\/|$)/.test(pathname)) return <CodePageSkeleton delay={0} />
   if (/\/projects\/[^/]+\/prs(?:\/|$)/.test(pathname)) return <PrsPageSkeleton delay={0} />
   if (/\/projects\/[^/]+\/pipelines\/[^/]+/.test(pathname)) return <PipelineRunPageSkeleton delay={0} />
   if (/\/projects\/[^/]+\/pipelines(?:\/|$)/.test(pathname)) return <PipelinesPageSkeleton delay={0} />
   if (/\/projects\/[^/]+\/artifacts(?:\/|$)/.test(pathname)) return <ArtifactsPageSkeleton delay={0} />
   if (/\/projects\/[^/]+\/environment(?:\/|$)/.test(pathname)) return <EnvironmentPageSkeleton delay={0} />
-  return <RequirementsPageSkeleton delay={0} />
+  return <WorkItemsPageSkeleton delay={0} />
 }
 
 /**
- * 项目工作区布局骨架：面包屑 + 项目标题与状态 + 7 个功能页签 + 当前子页骨架。
+ * 项目工作区布局骨架：面包屑 + 项目标题与状态 + 6 个功能页签 + 当前子页骨架。
  * @param props.pathname 当前路径，用于匹配对应的子页内容骨架。
  * @param props.delay 延迟时长（毫秒）。
  * @returns 贴合 `.project-header` + `.content` 的完整项目骨架。
@@ -359,7 +340,7 @@ export function ProjectLayoutSkeleton({ pathname = '', delay }: { pathname?: str
           <Skeleton width={32} height={32} borderRadius="var(--radius-md)" />
         </div>
         <div className="flex items-center gap-5 pt-1">
-          {[42, 36, 42, 30, 52, 76, 64].map((width, index) => (
+          {[42, 42, 30, 52, 76, 64].map((width, index) => (
             <Skeleton key={index} width={width} height={15} />
           ))}
         </div>

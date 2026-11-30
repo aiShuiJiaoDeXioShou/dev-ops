@@ -22,16 +22,16 @@ async function execute(args: string[]) {
 test('帮助离线覆盖核心命令组', async () => {
   const result = await execute(['--help'])
   assert.equal(result.code, 0)
-  for (const command of ['config', 'health', 'ready', 'whoami', 'project', 'team', 'git', 'requirement', 'bug']) {
+  for (const command of ['config', 'health', 'ready', 'whoami', 'project', 'team', 'git', 'item', 'work']) {
     assert.match(result.stdout, new RegExp(`\\b${command}\\b`))
   }
   assert.equal(result.stderr, '')
 })
 
 test('子命令帮助离线可用且未知命令退出 2', async () => {
-  const help = await execute(['requirement', '--help'])
+  const help = await execute(['item', '--help'])
   assert.equal(help.code, 0)
-  assert.match(help.stdout, /submit-test/)
+  assert.match(help.stdout, /submit/)
   const unknown = await execute(['unknown-command'])
   assert.equal(unknown.code, 2)
   assert.equal(unknown.stdout, '')

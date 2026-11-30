@@ -1,14 +1,13 @@
 import type { TSchema } from 'typebox'
 import type { Database } from '../../../platform/database/client.ts'
-import type { BugsService } from '../../bugs/bugs.service.ts'
 import type { CodeService } from '../../code/code.service.ts'
 import type { DeliveryService } from '../../delivery/delivery.service.ts'
 import type { BotActor } from '../../identity/identity.bot-delegation.ts'
 import type { KnowledgeService } from '../../knowledge/knowledge.service.ts'
 import type { PipelineService } from '../../pipeline/pipeline.service.ts'
 import type { ProjectsService } from '../../projects/projects.service.ts'
-import type { RequirementsService } from '../../requirements/requirements.service.ts'
 import type { StorageService } from '../../storage/storage.service.ts'
+import type { WorkItemsService } from '../../work-items/work-items.service.ts'
 import type { BotRoutinesService } from '../bots.routines.service.ts'
 import type { BotPlatformDomain } from '../bots.schema.ts'
 
@@ -38,8 +37,7 @@ export interface BotRuntimeTool {
 export interface BotRuntimeServices {
   db: Database
   projects: ProjectsService
-  requirements: RequirementsService
-  bugs: BugsService
+  workItems: WorkItemsService
   code: CodeService
   pipeline: PipelineService
   delivery: DeliveryService

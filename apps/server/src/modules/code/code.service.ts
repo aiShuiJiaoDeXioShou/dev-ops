@@ -5,10 +5,9 @@ import { ApiError } from '../../platform/http/errors.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { validatePage } from '../../platform/http/pagination.ts'
 import { appendActivity } from '../collaboration/collaboration.service.ts'
-import { findBugSummaryById } from '../bugs/bugs.repository.ts'
 import { requireTeamMember, type SessionUser } from '../identity/identity.session.ts'
 import { getProjectContext, lockProjectForWrite } from '../projects/projects.access.ts'
-import { findRequirementSummaryById } from '../requirements/requirements.repository.ts'
+import { findWorkItemSummaryById } from '../work-items/work-items.repository.ts'
 import {
   countCodeReferencesForTarget,
   deleteCodeReference,
@@ -28,7 +27,7 @@ import {
 } from './code.repository.ts'
 
 export type GitObjectType = 'commit' | 'issue' | 'change_request'
-const TARGET_TYPES = new Set(['requirement', 'bug'])
+const TARGET_TYPES = new Set(['work_item'])
 const OBJECT_TYPES: ReadonlySet<string> = new Set(['commit', 'issue', 'change_request'])
 
 /** 判断字符串是否为 Git 对象类型。 */
@@ -768,16 +767,10 @@ export function createCodeService(deps: CodeServiceDeps) {
     return listProjectRepositories(actor, projectId)
   }
 
-  async function validateTarget(projectId: string, targetType: string, targetId: string) {
-    if (targetType === 'requirement') {
-      const target = await findRequirementSummaryById(db, targetId)
-      if (!target || target.projectId !== projectId)
-        throw new ApiError(ERROR_CODES.PRECONDITION_FAILED, '需求不属于当前项目')
-      return
-    }
-    const target = await findBugSummaryById(db, targetId)
+  async function validateTarget(projectId: string, _targetType: string, targetId: string) {
+    const target = await findWorkItemSummaryById(db, targetId)
     if (!target || target.projectId !== projectId)
-      throw new ApiError(ERROR_CODES.PRECONDITION_FAILED, 'Bug 不属于当前项目')
+      throw new ApiError(ERROR_CODES.PRECONDITION_FAILED, '事项不属于当前项目')
   }
 
   async function createReference(
@@ -857,7 +850,7 @@ export function createCodeService(deps: CodeServiceDeps) {
         await appendActivity(tx, {
           projectId,
           teamId: project.teamId,
-          entityType: input.targetType === 'requirement' ? 'requirement' : 'bug',
+          entityType: 'work_item',
           entityId: input.targetId,
           actorUserId: actor.id,
           action: previous ? 'code_reference_replaced' : 'code_reference_added',
@@ -947,7 +940,7 @@ export function createCodeService(deps: CodeServiceDeps) {
       await appendActivity(tx, {
         teamId: project.teamId,
         projectId: current.project_id,
-        entityType: current.target_type as 'requirement' | 'bug',
+        entityType: 'work_item',
         entityId: current.target_id,
         action: 'code_reference_removed',
         actorUserId: actor.id,

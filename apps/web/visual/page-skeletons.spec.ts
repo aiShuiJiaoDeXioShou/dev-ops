@@ -8,7 +8,7 @@ test('[desktop] [mobile] 不同业务页面加载态展示各自定制骨架且�
 
   const routes: Array<{ path: string; name: string; selector: string }> = [
     { path: '/projects', name: 'projects', selector: '.project-home' },
-    { path: `/projects/${projectId}/requirements`, name: 'requirements', selector: '.project-header' },
+    { path: `/projects/${projectId}/items`, name: 'items', selector: '.project-header' },
     { path: `/projects/${projectId}/code`, name: 'code', selector: '.project-header' },
     { path: '/capabilities/skills', name: 'skills', selector: '.skills-catalog' },
     { path: '/vault', name: 'vault', selector: '.catalog' },

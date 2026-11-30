@@ -1,0 +1,32 @@
+{
+  "path": "/projects/53d557da-d55b-5985-b44a-db55b313d0f2/items",
+  "viewport": {
+    "width": 1440,
+    "height": 1000
+  },
+  "headings": [],
+  "tabs": [
+    "事项",
+    "代码",
+    "PR",
+    "流水线",
+    "产物与版本",
+    "环境变量"
+  ],
+  "rows": 3,
+  "statusTexts": [
+    "待验收",
+    "进行中",
+    "已完成"
+  ],
+  "documentOverflow": false,
+  "interactiveCount": 29,
+  "nonPointerControls": [],
+  "smallTargets": [
+    "项目",
+    "PR",
+    "#1统一事项工作台与首屏截图画廊",
+    "#2窄屏切换筛选条件后滚动位置偏移",
+    "#3清理旧需求与 Bug 冗余迁移脚本"
+  ]
+}

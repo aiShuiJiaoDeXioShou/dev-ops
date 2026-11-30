@@ -81,14 +81,14 @@ test('构建上报、幂等、产物、事项关联、更正、权限与列表�
   })
   assert.equal(projectResponse.json().success, true, projectResponse.body)
   const projectId = projectResponse.json().data.id as string
-  const requirementResponse = await app.inject({
+  const workItemResponse = await app.inject({
     method: 'POST',
-    url: `/api/v1/projects/${projectId}/requirements`,
-    payload: { title: '需求一', contentMode: 'markdown', contentMarkdown: '正文' },
+    url: `/api/v1/projects/${projectId}/work-items`,
+    payload: { type: 'feature', title: '需求一', descriptionMarkdown: '正文' },
     headers: { cookie: devUser.cookie },
   })
-  assert.equal(requirementResponse.json().success, true, requirementResponse.body)
-  const requirementId = requirementResponse.json().data.id as string
+  assert.equal(workItemResponse.json().success, true, workItemResponse.body)
+  const workItemId = workItemResponse.json().data.id as string
 
   const buildBody = {
     versionLabel: '1.0.0',
@@ -103,7 +103,7 @@ test('构建上报、幂等、产物、事项关联、更正、权限与列表�
       { artifactType: 'web_test_url', accessUrl: 'https://test.example.test/app' },
       { artifactType: 'mini_program_qr', accessUrl: 'https://test.example.test/qr.png' },
     ],
-    targets: [{ targetType: 'requirement', targetId: requirementId }],
+    targets: [{ targetType: 'work_item', targetId: workItemId }],
   }
   const report = await app.inject({
     method: 'POST',
@@ -191,7 +191,7 @@ test('构建上报、幂等、产物、事项关联、更正、权限与列表�
   const linked = await app.inject({
     method: 'POST',
     url: `/api/v1/builds/${build.id}/targets`,
-    payload: { targetType: 'requirement', targetId: requirementId },
+    payload: { targetType: 'work_item', targetId: workItemId },
     headers: { cookie: devUser.cookie },
   })
   assert.equal(linked.json().code, 'DUPLICATE_RELATION')

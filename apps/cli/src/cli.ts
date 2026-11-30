@@ -12,8 +12,7 @@ import { registerProjectCommands } from './commands/project.ts'
 import { registerTeamCommands } from './commands/team.ts'
 import { registerGitCommands } from './commands/git.ts'
 import { registerCodeCommands } from './commands/code.ts'
-import { registerRequirementCommands } from './commands/requirement.ts'
-import { registerBugCommands } from './commands/bug.ts'
+import { registerItemCommands } from './commands/item.ts'
 import { registerToolCommands } from './commands/tool.ts'
 import { registerUserCommands } from './commands/user.ts'
 import { registerWorkCommands } from './commands/work.ts'
@@ -51,8 +50,7 @@ function createProgram(context: CliContext): Command {
   registerUserCommands(program, context)
   registerGitCommands(program, context)
   registerCodeCommands(program, context)
-  registerRequirementCommands(program, context)
-  registerBugCommands(program, context)
+  registerItemCommands(program, context)
   registerDeliveryCommands(program, context)
   registerToolCommands(program, context)
   registerAttachmentCommands(program, context)

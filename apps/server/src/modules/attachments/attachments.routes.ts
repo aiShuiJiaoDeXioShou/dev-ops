@@ -86,6 +86,8 @@ export const attachmentRoutes: FastifyPluginAsyncTypebox<AttachmentRoutesOptions
         fileNameHeader: headerValue(request.headers, 'x-file-name'),
         contentTypeHeader: headerValue(request.headers, 'x-file-type'),
         contentLengthHeader: headerValue(request.headers, 'content-length'),
+        stageHeader: headerValue(request.headers, 'x-attachment-stage'),
+        kindHeader: headerValue(request.headers, 'x-attachment-kind'),
         source: stream,
       })
       return success(result, request.id)

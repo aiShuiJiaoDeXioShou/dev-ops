@@ -47,8 +47,7 @@ export function createBotWorker(config: AppConfig, log: Log, options: CreateBotW
   const runtimeServices: BotRuntimeServices = {
     db,
     projects: services.projects,
-    requirements: services.requirements,
-    bugs: services.bugs,
+    workItems: services.workItems,
     code: services.code,
     pipeline: services.pipeline,
     delivery: services.delivery,

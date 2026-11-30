@@ -14,8 +14,7 @@ import { identityTokenRoutes } from '../modules/identity/identity.tokens.routes.
 import { projectLifecycleRoutes } from '../modules/projects/projects.lifecycle.routes.ts'
 import { projectRoutes } from '../modules/projects/projects.routes.ts'
 import { projectDashboardRoutes } from '../modules/projects/projects.dashboard.routes.ts'
-import { requirementRoutes } from '../modules/requirements/requirements.routes.ts'
-import { bugRoutes } from '../modules/bugs/bugs.routes.ts'
+import { workItemRoutes } from '../modules/work-items/work-items.routes.ts'
 import { attachmentRoutes } from '../modules/attachments/attachments.routes.ts'
 import { storageRoutes } from '../modules/storage/storage.routes.ts'
 import type { MailSender } from '../adapters/mail/mail.types.ts'
@@ -181,8 +180,7 @@ export function createHttpApp(
   app.register(projectLifecycleRoutes, { prefix: '/api/v1', service: services.projectLifecycle })
   app.register(projectRoutes, { prefix: '/api/v1', auth: services.auth, service: services.projects })
   app.register(projectDashboardRoutes, { prefix: '/api/v1', service: services.projectDashboard })
-  app.register(requirementRoutes, { prefix: '/api/v1', auth: services.auth, service: services.requirements })
-  app.register(bugRoutes, { prefix: '/api/v1', auth: services.auth, service: services.bugs })
+  app.register(workItemRoutes, { prefix: '/api/v1', auth: services.auth, service: services.workItems })
   app.register(attachmentRoutes, {
     prefix: '/api/v1',
     auth: services.auth,

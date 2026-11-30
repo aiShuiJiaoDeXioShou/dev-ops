@@ -21,7 +21,7 @@ const artifactTypeSchema = Type.Union([
   Type.Literal('mini_program_qr'),
   Type.Literal('web_test_url'),
 ])
-const targetTypeSchema = Type.Union([Type.Literal('requirement'), Type.Literal('bug')])
+const targetTypeSchema = Type.Literal('work_item')
 
 const artifactInputSchema = Type.Object(
   {

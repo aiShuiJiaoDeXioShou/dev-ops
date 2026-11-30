@@ -123,11 +123,90 @@ test('从 V0.4a 迁移升级：保留流水线、版本历史和模型凭据并�
     await oldTasks.end()
   }
 
+  // 模拟 0043（统一事项迁移前）已有需求、Bug、提测记录、回归记录、关联关系、附件、代码引用、评论与活动。
+  await writeJournal(journal.entries.filter((entry) => entry.tag <= '0043'))
+  await migrateDatabase(migration.href, subset)
+  const legacyReqId = randomUUID()
+  const legacyBugId = randomUUID()
+  const legacyShotId = randomUUID()
+  const legacyDesignId = randomUUID()
+  const legacyCodeRefId = randomUUID()
+  const legacyCommentId = randomUUID()
+  const preWorkItemClient = new Client({ connectionString: migration.href })
+  await preWorkItemClient.connect()
+  try {
+    await preWorkItemClient.query(
+      `INSERT INTO app.requirement
+         (id, team_id, project_id, number, title, content_mode, content_markdown, acceptance_criteria,
+          dev_owner_user_id, status, work_plan, created_by_user_id, created_at)
+       VALUES ($1, $2, $3, 1, '旧版需求', 'markdown', '需求正文', '验收标准A', $4, 'in_testing',
+               '[{"id":"dev","title":"开发","tasks":[{"id":"t1","title":"建表","done":true}]}]'::jsonb,
+               $4, '2026-11-10T01:00:00Z')`,
+      [legacyReqId, teamId, projectId, actorId],
+    )
+    await preWorkItemClient.query(
+      `INSERT INTO app.requirement_test_submission
+         (id, team_id, requirement_id, submitted_by_user_id, dev_owner_user_id, test_owner_user_id, scope_note, self_test_result, version_note, created_at)
+       VALUES ($1, $2, $3, $4, $4, $4, '登录页提测', 'passed', 'v1.0', '2026-11-10T02:00:00Z')`,
+      [randomUUID(), teamId, legacyReqId, actorId],
+    )
+    await preWorkItemClient.query(
+      `INSERT INTO app.bug
+         (id, team_id, project_id, number, title, phenomenon, expected_behavior, reproduction,
+          fix_owner_user_id, status, created_by_user_id, created_at)
+       VALUES ($1, $2, $3, 1, '旧版缺陷', '页面白屏', '正常渲染', '打开首页', $4, 'resolved',
+               $4, '2026-11-10T03:00:00Z')`,
+      [legacyBugId, teamId, projectId, actorId],
+    )
+    await preWorkItemClient.query(
+      `INSERT INTO app.bug_regression
+         (id, team_id, bug_id, attempt, fixer_user_id, verifier_user_id, fix_summary, result, verified_at, created_at)
+       VALUES ($1, $2, $3, 1, $4, $4, '修复空指针', 'passed', '2026-11-10T04:30:00Z', '2026-11-10T04:00:00Z')`,
+      [randomUUID(), teamId, legacyBugId, actorId],
+    )
+    await preWorkItemClient.query(
+      `INSERT INTO app.bug_requirement_link (id, team_id, bug_id, requirement_id, created_by_user_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [randomUUID(), teamId, legacyBugId, legacyReqId, actorId],
+    )
+    const bucketRes = await preWorkItemClient.query<{ id: string }>('SELECT id FROM app.storage_bucket LIMIT 1')
+    const bucketId = bucketRes.rows[0]?.id ?? randomUUID()
+    if (!bucketRes.rows[0]) {
+      await preWorkItemClient.query(
+        `INSERT INTO app.storage_bucket (id, name, provider, is_default, created_by_user_id)
+         VALUES ($1, 'default', 'local', true, $2)`,
+        [bucketId, actorId],
+      )
+    }
+    await preWorkItemClient.query(
+      `INSERT INTO app.attachment
+         (id, team_id, project_id, bucket_id, storage_key, file_name, size_bytes, content_type, sha256,
+          status, target_type, target_id, uploaded_by_user_id, bound_at)
+       VALUES
+         ($1, $3, $4, $5, 'k1', '截图-登录页.png', 100, 'image/png', repeat('a', 64), 'bound', 'requirement', $6, $7, now()),
+         ($2, $3, $4, $5, 'k2', '设计稿-首页.html', 200, 'text/html', repeat('b', 64), 'bound', 'bug', $8, $7, now())`,
+      [legacyShotId, legacyDesignId, teamId, projectId, bucketId, legacyReqId, actorId, legacyBugId],
+    )
+    await preWorkItemClient.query(
+      `INSERT INTO app.code_reference
+         (id, team_id, project_id, repository_id, target_type, target_id, object_type, remote_id, last_check_status, created_by_user_id)
+       VALUES ($1, $2, $3, $4, 'requirement', $5, 'commit', 'abc1234', 'ok', $6)`,
+      [legacyCodeRefId, teamId, projectId, legacyRepositoryId, legacyReqId, actorId],
+    )
+    await preWorkItemClient.query(
+      `INSERT INTO app.comment (id, team_id, project_id, entity_type, entity_id, author_user_id, body_markdown)
+       VALUES ($1, $2, $3, 'bug', $4, $5, '旧缺陷评论')`,
+      [legacyCommentId, teamId, projectId, legacyBugId, actorId],
+    )
+  } finally {
+    await preWorkItemClient.end()
+  }
+
   await migrateDatabase(migration.href, sourceDrizzle)
   const verify = new Client({ connectionString: migration.href })
   await verify.connect()
   try {
-    // 0044 迁移已彻底移除旧 Bot 会话/任务/Relay/WorkTag 冗余表，并建立云端 GrokBot 新表结构。
+    // 0045 迁移已彻底移除旧 Bot 会话/任务/Relay/WorkTag 冗余表，并建立云端 GrokBot 新表结构。
     for (const legacyTable of [
       'bot_task',
       'bot_conversation',
@@ -141,7 +220,7 @@ test('从 V0.4a 迁移升级：保留流水线、版本历史和模型凭据并�
       const result = await verify.query<{ table: string | null }>('SELECT to_regclass($1) AS table', [
         `app.${legacyTable}`,
       ])
-      assert.equal(result.rows[0]?.table, null, `0044 应移除旧表 ${legacyTable}`)
+      assert.equal(result.rows[0]?.table, null, `0045 应移除旧表 ${legacyTable}`)
     }
     for (const currentTable of [
       'bot_chat',
@@ -154,7 +233,7 @@ test('从 V0.4a 迁移升级：保留流水线、版本历史和模型凭据并�
       const result = await verify.query<{ table: string | null }>('SELECT to_regclass($1) AS table', [
         `app.${currentTable}`,
       ])
-      assert.ok(result.rows[0]?.table, `0044 应创建新表 ${currentTable}`)
+      assert.ok(result.rows[0]?.table, `0045 应创建新表 ${currentTable}`)
     }
     const run = await verify.query<{ run_kind: string; secret_environment: string }>(
       'SELECT run_kind, secret_environment FROM app.pipeline_run WHERE idempotency_key = $1',
@@ -205,11 +284,82 @@ test('从 V0.4a 迁移升级：保留流水线、版本历史和模型凭据并�
       [projectId],
     )
     assert.equal(projectLink.rows[0]?.repository_id, legacyRepositoryId)
-    const templates = await verify.query<{ work_item_templates: unknown }>(
-      'SELECT work_item_templates FROM app.project WHERE id = $1',
+
+    // 验证 0044 统一事项平滑迁移：保留原 UUID、合并顺排编号、扁平清单、验证记录、双向关联、附件分阶段与删旧表。
+    const migratedItems = await verify.query<{
+      id: string
+      number: number
+      type: string
+      status: string
+      checklist: unknown
+      description_markdown: string | null
+    }>(
+      'SELECT id, number, type, status, checklist, description_markdown FROM app.work_item WHERE project_id = $1 ORDER BY number',
       [projectId],
     )
-    assert.deepEqual(templates.rows[0]?.work_item_templates, {})
+    assert.equal(migratedItems.rows.length, 2)
+    assert.equal(migratedItems.rows[0]?.id, legacyReqId)
+    assert.equal(migratedItems.rows[0]?.number, 1)
+    assert.equal(migratedItems.rows[0]?.type, 'feature')
+    assert.equal(migratedItems.rows[0]?.status, 'in_review')
+    assert.deepEqual(migratedItems.rows[0]?.checklist, [{ id: 't1', title: '建表', done: true }])
+    assert.match(migratedItems.rows[0]?.description_markdown ?? '', /验收标准A/)
+    assert.equal(migratedItems.rows[1]?.id, legacyBugId)
+    assert.equal(migratedItems.rows[1]?.number, 2)
+    assert.equal(migratedItems.rows[1]?.type, 'bug')
+    assert.equal(migratedItems.rows[1]?.status, 'done')
+    assert.match(migratedItems.rows[1]?.description_markdown ?? '', /页面白屏/)
+
+    const migratedVerifications = await verify.query<{ work_item_id: string; round: number; verdict: string }>(
+      'SELECT work_item_id, round, verdict FROM app.work_item_verification WHERE project_id = $1 ORDER BY created_at',
+      [projectId],
+    )
+    assert.equal(migratedVerifications.rows.length, 2)
+    assert.deepEqual(migratedVerifications.rows, [
+      { work_item_id: legacyReqId, round: 1, verdict: 'pending' },
+      { work_item_id: legacyBugId, round: 1, verdict: 'approved' },
+    ])
+
+    const migratedLinks = await verify.query<{ source_item_id: string; target_item_id: string }>(
+      'SELECT source_item_id, target_item_id FROM app.work_item_link WHERE project_id = $1',
+      [projectId],
+    )
+    assert.equal(migratedLinks.rows.length, 1)
+
+    const migratedAttachments = await verify.query<{ id: string; target_type: string; stage: string; kind: string }>(
+      'SELECT id, target_type, stage, kind FROM app.attachment WHERE id = ANY($1::uuid[]) ORDER BY storage_key',
+      [[legacyShotId, legacyDesignId]],
+    )
+    assert.deepEqual(migratedAttachments.rows, [
+      { id: legacyShotId, target_type: 'work_item', stage: 'verification', kind: 'screenshot' },
+      { id: legacyDesignId, target_type: 'work_item', stage: 'context', kind: 'design' },
+    ])
+
+    const migratedRef = await verify.query<{ target_type: string; target_id: string }>(
+      'SELECT target_type, target_id FROM app.code_reference WHERE id = $1',
+      [legacyCodeRefId],
+    )
+    assert.deepEqual(migratedRef.rows[0], { target_type: 'work_item', target_id: legacyReqId })
+
+    const migratedComment = await verify.query<{ entity_type: string; entity_id: string }>(
+      'SELECT entity_type, entity_id FROM app.comment WHERE id = $1',
+      [legacyCommentId],
+    )
+    assert.deepEqual(migratedComment.rows[0], { entity_type: 'work_item', entity_id: legacyBugId })
+
+    for (const oldTable of [
+      'requirement',
+      'requirement_collaborator',
+      'requirement_owner',
+      'requirement_test_submission',
+      'bug',
+      'bug_collaborator',
+      'bug_regression',
+      'bug_requirement_link',
+    ]) {
+      const reg = await verify.query<{ table: string | null }>('SELECT to_regclass($1) AS table', [`app.${oldTable}`])
+      assert.equal(reg.rows[0]?.table, null, `旧表 app.${oldTable} 应已删除`)
+    }
   } finally {
     await verify.end()
   }

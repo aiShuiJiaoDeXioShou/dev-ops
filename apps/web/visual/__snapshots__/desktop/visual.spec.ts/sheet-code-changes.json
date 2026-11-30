@@ -9,8 +9,7 @@
     "代码变更"
   ],
   "tabs": [
-    "需求",
-    "Bug",
+    "事项",
     "代码",
     "PR",
     "流水线",
@@ -22,7 +21,7 @@
     "失败"
   ],
   "documentOverflow": false,
-  "interactiveCount": 83,
+  "interactiveCount": 82,
   "nonPointerControls": [],
   "smallTargets": [
     "项目",

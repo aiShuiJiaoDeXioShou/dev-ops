@@ -31,7 +31,7 @@ test('交付接口未登录返回 UNAUTHENTICATED，未知方法不进入业务�
     {
       method: 'POST' as const,
       url: `/api/v1/builds/${buildId}/targets`,
-      payload: { targetType: 'requirement', targetId: randomUUID() },
+      payload: { targetType: 'work_item', targetId: randomUUID() },
     },
   ]
   for (const item of cases) {

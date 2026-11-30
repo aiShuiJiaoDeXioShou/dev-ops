@@ -13,11 +13,10 @@ import {
   type DatabaseExecutor,
 } from './collaboration.repository.ts'
 
-const COMMENT_ENTITY_TYPES: ReadonlySet<string> = new Set(['project', 'requirement', 'bug'])
+const COMMENT_ENTITY_TYPES: ReadonlySet<string> = new Set(['project', 'work_item'])
 const ACTIVITY_ENTITY_TYPES: ReadonlySet<string> = new Set([
   'project',
-  'requirement',
-  'bug',
+  'work_item',
   'code_reference',
   'team_member',
   'team',

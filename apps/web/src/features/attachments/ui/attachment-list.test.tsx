@@ -17,6 +17,8 @@ function attachment(overrides: Partial<AttachmentSummary> = {}): AttachmentSumma
     sizeBytes: 1_572_864,
     contentType: 'image/png',
     sha256: 'a'.repeat(64),
+    stage: 'context',
+    kind: 'screenshot',
     uploadedBy: { userId: 'user-2', name: '李艳', status: 'active', available: true },
     createdAt: '2026-11-11T01:30:00.000Z',
     downloadUrl: '/api/v1/attachments/attachment-1/download',

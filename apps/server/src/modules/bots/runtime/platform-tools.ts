@@ -122,7 +122,8 @@ export function createPlatformTools(
         summarize: (args) => `查询项目 ${str(args, 'projectId')} 的需求列表`,
         execute: (args) =>
           wrapCall(botActor, () =>
-            services.requirements.listRequirements(actor, str(args, 'projectId'), {
+            services.workItems.listWorkItems(actor, str(args, 'projectId'), {
+              type: 'feature',
               search: optStr(args, 'search'),
               status: optStr(args, 'status'),
               page: optNum(args, 'page') ?? 1,
@@ -134,15 +135,15 @@ export function createPlatformTools(
         name: 'devops_get_requirement',
         domain: 'requirements',
         risk: 'read',
-        description: '读取单条需求的完整详情（正文、验收标准、负责人、关联 Bug 与评论）。',
-        parameters: Type.Object({ requirementId: Type.String({ description: '需求 UUID' }) }),
+        description: '读取单条需求的完整详情（正文、验收记录、处理人、关联事项与评论）。',
+        parameters: Type.Object({ requirementId: Type.String({ description: '需求事项 UUID' }) }),
         summarize: (args) => `查看需求 ${str(args, 'requirementId')} 详情`,
         execute: (args) =>
           wrapCall(botActor, async () => {
             const requirementId = str(args, 'requirementId')
             const [detail, comments] = await Promise.all([
-              services.requirements.getRequirement(actor, requirementId),
-              services.requirements.listComments(actor, requirementId, 1, 20),
+              services.workItems.getWorkItem(actor, requirementId),
+              services.workItems.listComments(actor, requirementId, 1, 20),
             ])
             return { requirement: detail, recentComments: comments.items }
           }),
@@ -151,49 +152,46 @@ export function createPlatformTools(
         name: 'devops_create_requirement',
         domain: 'requirements',
         risk: 'write',
-        description: '在指定项目中创建一条新需求（Markdown 格式）。',
+        description: '在指定项目中创建一条新需求事项（Markdown 格式）。',
         parameters: Type.Object({
           projectId: Type.String({ description: '项目 UUID' }),
           title: Type.String({ description: '需求标题' }),
           contentMarkdown: Type.String({ description: '需求说明正文（Markdown）' }),
-          acceptanceCriteria: Type.Optional(Type.String({ description: '验收标准（可选）' })),
+          acceptanceCriteria: Type.Optional(Type.String({ description: '验收标准（可选，自动附加到正文）' })),
         }),
         summarize: (args) => `创建需求「${str(args, 'title').slice(0, 60)}」`,
         execute: (args) =>
-          wrapCall(botActor, () =>
-            services.requirements.createRequirement(actor, str(args, 'projectId'), {
+          wrapCall(botActor, () => {
+            const acceptance = optStr(args, 'acceptanceCriteria')
+            const descriptionMarkdown = acceptance
+              ? `${str(args, 'contentMarkdown')}\n\n## 验收标准\n${acceptance}`
+              : str(args, 'contentMarkdown')
+            return services.workItems.createWorkItem(actor, str(args, 'projectId'), {
+              type: 'feature',
               title: str(args, 'title'),
-              contentMode: 'markdown',
-              contentMarkdown: str(args, 'contentMarkdown'),
-              acceptanceCriteria: optStr(args, 'acceptanceCriteria') ?? null,
-              devOwnerUserId: actor.id,
-            }),
-          ),
+              descriptionMarkdown,
+              assigneeUserId: actor.id,
+            })
+          }),
       },
       {
         name: 'devops_update_requirement',
         domain: 'requirements',
         risk: 'write',
-        description: '更新已有需求的标题、说明或验收标准（需提供最新 version 乐观锁）。',
+        description: '更新已有需求的标题或说明（需提供最新 version 乐观锁）。',
         parameters: Type.Object({
-          requirementId: Type.String({ description: '需求 UUID' }),
+          requirementId: Type.String({ description: '需求事项 UUID' }),
           version: Type.Integer({ minimum: 1, description: '当前版本号' }),
           title: Type.Optional(Type.String()),
           contentMarkdown: Type.Optional(Type.String()),
-          acceptanceCriteria: Type.Optional(Type.String()),
         }),
         summarize: (args) => `更新需求 ${str(args, 'requirementId')}（版本 v${optNum(args, 'version') ?? '?'}）`,
         execute: (args) =>
           wrapCall(botActor, () =>
-            services.requirements.updateRequirement(actor, str(args, 'requirementId'), {
+            services.workItems.updateWorkItem(actor, str(args, 'requirementId'), {
               version: optNum(args, 'version') ?? 1,
               ...(optStr(args, 'title') ? { title: optStr(args, 'title') } : {}),
-              ...(optStr(args, 'contentMarkdown')
-                ? { contentMode: 'markdown', contentMarkdown: optStr(args, 'contentMarkdown') }
-                : {}),
-              ...(args.acceptanceCriteria !== undefined
-                ? { acceptanceCriteria: optStr(args, 'acceptanceCriteria') ?? null }
-                : {}),
+              ...(optStr(args, 'contentMarkdown') ? { descriptionMarkdown: optStr(args, 'contentMarkdown') } : {}),
             }),
           ),
       },
@@ -201,15 +199,15 @@ export function createPlatformTools(
         name: 'devops_start_requirement_dev',
         domain: 'requirements',
         risk: 'write',
-        description: '将待处理需求流转为「开发中」。',
+        description: '将待办需求流转为「进行中」。',
         parameters: Type.Object({
-          requirementId: Type.String({ description: '需求 UUID' }),
+          requirementId: Type.String({ description: '需求事项 UUID' }),
           version: Type.Integer({ minimum: 1 }),
         }),
         summarize: (args) => `开始开发需求 ${str(args, 'requirementId')}`,
         execute: (args) =>
           wrapCall(botActor, () =>
-            services.requirements.startDevelopment(actor, str(args, 'requirementId'), {
+            services.workItems.startWorkItem(actor, str(args, 'requirementId'), {
               version: optNum(args, 'version') ?? 1,
             }),
           ),
@@ -220,13 +218,13 @@ export function createPlatformTools(
         risk: 'write',
         description: '在指定需求下发表 Markdown 评论或进度记录。',
         parameters: Type.Object({
-          requirementId: Type.String({ description: '需求 UUID' }),
+          requirementId: Type.String({ description: '需求事项 UUID' }),
           bodyMarkdown: Type.String({ description: '评论正文（Markdown）' }),
         }),
         summarize: (args) => `在需求 ${str(args, 'requirementId')} 下发表评论`,
         execute: (args) =>
           wrapCall(botActor, () =>
-            services.requirements.addComment(actor, str(args, 'requirementId'), str(args, 'bodyMarkdown')),
+            services.workItems.addComment(actor, str(args, 'requirementId'), str(args, 'bodyMarkdown')),
           ),
       },
     )
@@ -238,7 +236,7 @@ export function createPlatformTools(
         name: 'devops_list_bugs',
         domain: 'bugs',
         risk: 'read',
-        description: '查询项目的缺陷（Bug）列表，支持关键词和状态筛选。',
+        description: '查询项目的缺陷（Bug）事项列表，支持关键词和状态筛选。',
         parameters: Type.Object({
           projectId: Type.String({ description: '项目 UUID' }),
           search: Type.Optional(Type.String()),
@@ -249,7 +247,8 @@ export function createPlatformTools(
         summarize: (args) => `查询项目 ${str(args, 'projectId')} 的缺陷列表`,
         execute: (args) =>
           wrapCall(botActor, () =>
-            services.bugs.listBugs(actor, str(args, 'projectId'), {
+            services.workItems.listWorkItems(actor, str(args, 'projectId'), {
+              type: 'bug',
               search: optStr(args, 'search'),
               status: optStr(args, 'status'),
               page: optNum(args, 'page') ?? 1,
@@ -261,15 +260,15 @@ export function createPlatformTools(
         name: 'devops_get_bug',
         domain: 'bugs',
         risk: 'read',
-        description: '读取单个 Bug 的详情、复现步骤、回归记录与评论。',
-        parameters: Type.Object({ bugId: Type.String({ description: 'Bug UUID' }) }),
+        description: '读取单个 Bug 事项的详情、验证记录与评论。',
+        parameters: Type.Object({ bugId: Type.String({ description: 'Bug 事项 UUID' }) }),
         summarize: (args) => `查看缺陷 ${str(args, 'bugId')} 详情`,
         execute: (args) =>
           wrapCall(botActor, async () => {
             const bugId = str(args, 'bugId')
             const [detail, comments] = await Promise.all([
-              services.bugs.getBug(actor, bugId),
-              services.bugs.listComments(actor, bugId, 1, 20),
+              services.workItems.getWorkItem(actor, bugId),
+              services.workItems.listComments(actor, bugId, 1, 20),
             ])
             return { bug: detail, recentComments: comments.items }
           }),
@@ -278,7 +277,7 @@ export function createPlatformTools(
         name: 'devops_create_bug',
         domain: 'bugs',
         risk: 'write',
-        description: '在项目中登记一条新 Bug（含现象、预期行为和复现条件）。',
+        description: '在项目中登记一条新 Bug 事项（含现象、预期行为和复现条件）。',
         parameters: Type.Object({
           projectId: Type.String({ description: '项目 UUID' }),
           title: Type.String({ description: 'Bug 标题' }),
@@ -288,30 +287,34 @@ export function createPlatformTools(
         }),
         summarize: (args) => `登记缺陷「${str(args, 'title').slice(0, 60)}」`,
         execute: (args) =>
-          wrapCall(botActor, () =>
-            services.bugs.createBug(actor, str(args, 'projectId'), {
+          wrapCall(botActor, () => {
+            const reproduction = optStr(args, 'reproduction') ?? '待补充'
+            const descriptionMarkdown = [
+              `## 问题现象\n${str(args, 'phenomenon')}`,
+              `## 预期行为\n${str(args, 'expectedBehavior')}`,
+              `## 复现条件\n${reproduction}`,
+            ].join('\n\n')
+            return services.workItems.createWorkItem(actor, str(args, 'projectId'), {
+              type: 'bug',
               title: str(args, 'title'),
-              phenomenon: str(args, 'phenomenon'),
-              expectedBehavior: str(args, 'expectedBehavior'),
-              reproduction: optStr(args, 'reproduction') ?? null,
-              reproductionUnknown: !optStr(args, 'reproduction'),
-              fixOwnerUserId: actor.id,
-            }),
-          ),
+              descriptionMarkdown,
+              assigneeUserId: actor.id,
+            })
+          }),
       },
       {
         name: 'devops_start_bug_fix',
         domain: 'bugs',
         risk: 'write',
-        description: '将待处理 Bug 状态流转为「修复中」。',
+        description: '将待办 Bug 事项流转为「进行中」。',
         parameters: Type.Object({
-          bugId: Type.String({ description: 'Bug UUID' }),
+          bugId: Type.String({ description: 'Bug 事项 UUID' }),
           version: Type.Integer({ minimum: 1 }),
         }),
         summarize: (args) => `开始修复缺陷 ${str(args, 'bugId')}`,
         execute: (args) =>
           wrapCall(botActor, () =>
-            services.bugs.startFix(actor, str(args, 'bugId'), { version: optNum(args, 'version') ?? 1 }),
+            services.workItems.startWorkItem(actor, str(args, 'bugId'), { version: optNum(args, 'version') ?? 1 }),
           ),
       },
       {
@@ -320,12 +323,12 @@ export function createPlatformTools(
         risk: 'write',
         description: '在指定 Bug 下发表排查结论或修复说明评论。',
         parameters: Type.Object({
-          bugId: Type.String({ description: 'Bug UUID' }),
+          bugId: Type.String({ description: 'Bug 事项 UUID' }),
           bodyMarkdown: Type.String({ description: '评论正文（Markdown）' }),
         }),
         summarize: (args) => `在缺陷 ${str(args, 'bugId')} 下发表评论`,
         execute: (args) =>
-          wrapCall(botActor, () => services.bugs.addComment(actor, str(args, 'bugId'), str(args, 'bodyMarkdown'))),
+          wrapCall(botActor, () => services.workItems.addComment(actor, str(args, 'bugId'), str(args, 'bodyMarkdown'))),
       },
     )
   }

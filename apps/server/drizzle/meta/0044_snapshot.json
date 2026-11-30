@@ -1,5 +1,5 @@
 {
-  "id": "1df66eb5-9539-45d0-abf1-d68c1a94d1f1",
+  "id": "af6ff861-0d6e-479d-8181-90d2d9e98ed4",
   "prevId": "e0a34778-8435-446a-b94a-b0bc24b2c1db",
   "version": "7",
   "dialect": "postgresql",
@@ -159,7 +159,7 @@
       "checkConstraints": {
         "ck_activity_entity_type": {
           "name": "ck_activity_entity_type",
-          "value": "\"app\".\"activity\".\"entity_type\" in ('project', 'requirement', 'bug', 'code_reference', 'team_member', 'team', 'project_service', 'build_record', 'build_artifact', 'service_run_version', 'pipeline_run', 'pipeline_node', 'external_review', 'release_result', 'credential', 'credential_grant', 'project_env_var', 'skill', 'agent_template', 'attachment', 'bot', 'bot_model_connection')"
+          "value": "\"app\".\"activity\".\"entity_type\" in ('project', 'work_item', 'code_reference', 'team_member', 'team', 'project_service', 'build_record', 'build_artifact', 'service_run_version', 'pipeline_run', 'pipeline_node', 'external_review', 'release_result', 'credential', 'credential_grant', 'project_env_var', 'skill', 'agent_template', 'attachment', 'bot', 'bot_model_connection')"
         }
       },
       "isRLSEnabled": false
@@ -481,6 +481,20 @@
           "primaryKey": false,
           "notNull": true
         },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'context'"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'other'"
+        },
         "status": {
           "name": "status",
           "type": "text",
@@ -668,6 +682,14 @@
           "name": "ck_attachment_status",
           "value": "\"app\".\"attachment\".\"status\" in ('temp', 'bound', 'removed')"
         },
+        "ck_attachment_stage": {
+          "name": "ck_attachment_stage",
+          "value": "\"app\".\"attachment\".\"stage\" in ('context', 'verification')"
+        },
+        "ck_attachment_kind": {
+          "name": "ck_attachment_kind",
+          "value": "\"app\".\"attachment\".\"kind\" in ('screenshot', 'video', 'design', 'report', 'other')"
+        },
         "ck_attachment_size": {
           "name": "ck_attachment_size",
           "value": "\"app\".\"attachment\".\"size_bytes\" > 0"
@@ -678,7 +700,7 @@
         },
         "ck_attachment_target": {
           "name": "ck_attachment_target",
-          "value": "(\n    (\"app\".\"attachment\".\"status\" = 'temp' AND \"app\".\"attachment\".\"target_type\" IS NULL AND \"app\".\"attachment\".\"target_id\" IS NULL\n      AND \"app\".\"attachment\".\"bound_at\" IS NULL)\n    OR (\"app\".\"attachment\".\"status\" in ('bound', 'removed') AND ((\"app\".\"attachment\".\"project_id\" IS NOT NULL AND \"app\".\"attachment\".\"target_type\" in ('requirement', 'bug'))\n        OR (\"app\".\"attachment\".\"conversation_id\" IS NOT NULL AND \"app\".\"attachment\".\"target_type\" = 'bot_message'))\n      AND \"app\".\"attachment\".\"target_type\" IS NOT NULL AND \"app\".\"attachment\".\"target_id\" IS NOT NULL AND \"app\".\"attachment\".\"bound_at\" IS NOT NULL)\n  )"
+          "value": "(\n    (\"app\".\"attachment\".\"status\" = 'temp' AND \"app\".\"attachment\".\"target_type\" IS NULL AND \"app\".\"attachment\".\"target_id\" IS NULL\n      AND \"app\".\"attachment\".\"bound_at\" IS NULL)\n    OR (\"app\".\"attachment\".\"status\" in ('bound', 'removed') AND ((\"app\".\"attachment\".\"project_id\" IS NOT NULL AND \"app\".\"attachment\".\"target_type\" = 'work_item')\n        OR (\"app\".\"attachment\".\"conversation_id\" IS NOT NULL AND \"app\".\"attachment\".\"target_type\" = 'bot_message'))\n      AND \"app\".\"attachment\".\"target_type\" IS NOT NULL AND \"app\".\"attachment\".\"target_id\" IS NOT NULL AND \"app\".\"attachment\".\"bound_at\" IS NOT NULL)\n  )"
         }
       },
       "isRLSEnabled": false
@@ -1123,26 +1145,12 @@
           "primaryKey": false,
           "notNull": false
         },
-        "thinking_level": {
-          "name": "thinking_level",
+        "access_mode": {
+          "name": "access_mode",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'medium'"
-        },
-        "approval_mode": {
-          "name": "approval_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'ask'"
-        },
-        "enabled_domains": {
-          "name": "enabled_domains",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[\"projects\",\"requirements\",\"bugs\",\"code\",\"pipeline\",\"delivery\",\"knowledge\"]'::jsonb"
+          "default": "'sandbox'"
         },
         "status": {
           "name": "status",
@@ -1158,12 +1166,6 @@
           "notNull": true,
           "default": 1
         },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
@@ -1172,28 +1174,6 @@
         }
       },
       "indexes": {
-        "uk_bot_team_name_active": {
-          "name": "uk_bot_team_name_active",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "name",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"bot\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
         "idx_bot_team_owner": {
           "name": "idx_bot_team_owner",
           "columns": [
@@ -1214,28 +1194,6 @@
           "concurrently": false,
           "method": "btree",
           "with": {}
-        },
-        "idx_bot_team_active": {
-          "name": "idx_bot_team_active",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"app\".\"bot\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
         }
       },
       "foreignKeys": {},
@@ -1247,24 +1205,25 @@
           ]
         }
       },
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "uk_bot_team_name": {
+          "name": "uk_bot_team_name",
+          "nullsNotDistinct": false,
+          "columns": [
+            "team_id",
+            "name"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "ck_bot_status": {
           "name": "ck_bot_status",
           "value": "\"app\".\"bot\".\"status\" in ('enabled', 'disabled')"
         },
-        "ck_bot_thinking_level": {
-          "name": "ck_bot_thinking_level",
-          "value": "\"app\".\"bot\".\"thinking_level\" in ('off', 'minimal', 'low', 'medium', 'high', 'xhigh')"
-        },
-        "ck_bot_approval_mode": {
-          "name": "ck_bot_approval_mode",
-          "value": "\"app\".\"bot\".\"approval_mode\" in ('ask', 'never')"
-        },
-        "ck_bot_enabled_domains": {
-          "name": "ck_bot_enabled_domains",
-          "value": "jsonb_typeof(\"app\".\"bot\".\"enabled_domains\") = 'array'"
+        "ck_bot_access_mode": {
+          "name": "ck_bot_access_mode",
+          "value": "\"app\".\"bot\".\"access_mode\" in ('sandbox', 'full')"
         },
         "ck_bot_model_pair": {
           "name": "ck_bot_model_pair",
@@ -1277,8 +1236,8 @@
       },
       "isRLSEnabled": false
     },
-    "app.bot_approval": {
-      "name": "bot_approval",
+    "app.bot_api_call": {
+      "name": "bot_api_call",
       "schema": "app",
       "columns": {
         "id": {
@@ -1308,57 +1267,39 @@
           "notNull": true,
           "default": "now()"
         },
-        "chat_id": {
-          "name": "chat_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "run_id": {
           "name": "run_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "row_id": {
-          "name": "row_id",
-          "type": "uuid",
+        "kind": {
+          "name": "kind",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "uuid",
+        "method": {
+          "name": "method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
-        "trigger_user_id": {
-          "name": "trigger_user_id",
-          "type": "uuid",
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
-        "tool_name": {
-          "name": "tool_name",
-          "type": "varchar(100)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "tool_domain": {
-          "name": "tool_domain",
-          "type": "varchar(40)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "summary": {
-          "name": "summary",
-          "type": "varchar(400)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "args": {
-          "name": "args",
-          "type": "jsonb",
+        "input_summary": {
+          "name": "input_summary",
+          "type": "text",
           "primaryKey": false,
           "notNull": true
         },
@@ -1366,121 +1307,60 @@
           "name": "status",
           "type": "text",
           "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "decided_by": {
-          "name": "decided_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decided_at": {
-          "name": "decided_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "decision_note": {
-          "name": "decision_note",
-          "type": "varchar(300)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
           "notNull": true
+        },
+        "result_code": {
+          "name": "result_code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result_ref": {
+          "name": "result_ref",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {
-        "idx_bot_approval_chat_status": {
-          "name": "idx_bot_approval_chat_status",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_approval_team_pending": {
-          "name": "idx_bot_approval_team_pending",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "expires_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"app\".\"bot_approval\".\"status\" = 'pending'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_approval_run": {
-          "name": "idx_bot_approval_run",
-          "columns": [
-            {
-              "expression": "run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "pk_bot_approval_id": {
-          "name": "pk_bot_approval_id",
+        "pk_bot_api_call_id": {
+          "name": "pk_bot_api_call_id",
           "columns": [
             "id"
           ]
         }
       },
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "uk_bot_api_call_idem": {
+          "name": "uk_bot_api_call_idem",
+          "nullsNotDistinct": false,
+          "columns": [
+            "run_id",
+            "idempotency_key"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
-        "ck_bot_approval_status": {
-          "name": "ck_bot_approval_status",
-          "value": "\"app\".\"bot_approval\".\"status\" in ('pending', 'approved', 'always_allowed', 'rejected', 'expired', 'cancelled')"
+        "ck_bot_api_call_kind": {
+          "name": "ck_bot_api_call_kind",
+          "value": "\"app\".\"bot_api_call\".\"kind\" in ('platform_api', 'web_search', 'web_fetch', 'memory', 'task_result')"
+        },
+        "ck_bot_api_call_status": {
+          "name": "ck_bot_api_call_status",
+          "value": "\"app\".\"bot_api_call\".\"status\" in ('succeeded', 'failed', 'rejected', 'unknown')"
+        },
+        "ck_bot_api_call_method": {
+          "name": "ck_bot_api_call_method",
+          "value": "\n    (\"app\".\"bot_api_call\".\"kind\" = 'platform_api' and \"app\".\"bot_api_call\".\"method\" is not null and \"app\".\"bot_api_call\".\"method\" in ('GET', 'POST'))\n    or (\"app\".\"bot_api_call\".\"kind\" <> 'platform_api' and \"app\".\"bot_api_call\".\"method\" is null)\n  "
         }
       },
       "isRLSEnabled": false
     },
-    "app.bot_chat": {
-      "name": "bot_chat",
+    "app.bot_conversation": {
+      "name": "bot_conversation",
       "schema": "app",
       "columns": {
         "id": {
@@ -1518,22 +1398,22 @@
         },
         "name": {
           "name": "name",
-          "type": "varchar(100)",
+          "type": "varchar(80)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "leader_bot_id": {
+          "name": "leader_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "responsibility": {
+          "name": "responsibility",
+          "type": "text",
           "primaryKey": false,
           "notNull": true,
           "default": "''"
-        },
-        "bot_id": {
-          "name": "bot_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "owner_user_id": {
-          "name": "owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "instructions": {
           "name": "instructions",
@@ -1542,54 +1422,54 @@
           "notNull": true,
           "default": "''"
         },
-        "generation": {
-          "name": "generation",
-          "type": "integer",
+        "last_message_at": {
+          "name": "last_message_at",
+          "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true,
-          "default": 1
-        },
-        "compaction_summary": {
-          "name": "compaction_summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "compacted_up_to_seq": {
-          "name": "compacted_up_to_seq",
-          "type": "bigint",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "last_row_at": {
-          "name": "last_row_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "archived_at": {
-          "name": "archived_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
+          "default": "now()"
         },
         "created_by": {
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "forked_from_conversation_id": {
+          "name": "forked_from_conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "forked_from_message_id": {
+          "name": "forked_from_message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "active_branch_id": {
+          "name": "active_branch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reply_requested_run_id": {
+          "name": "reply_requested_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "todos": {
+          "name": "todos",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
         }
       },
       "indexes": {
-        "uk_bot_chat_dm_active": {
-          "name": "uk_bot_chat_dm_active",
+        "idx_bot_conversation_team_last": {
+          "name": "idx_bot_conversation_team_last",
           "columns": [
             {
               "expression": "team_id",
@@ -1598,48 +1478,19 @@
               "nulls": "last"
             },
             {
-              "expression": "owner_user_id",
+              "expression": "last_message_at",
               "isExpression": false,
-              "asc": true,
+              "asc": false,
               "nulls": "last"
             },
             {
-              "expression": "bot_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"bot_chat\".\"kind\" = 'dm' and \"app\".\"bot_chat\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_chat_team_recent": {
-          "name": "idx_bot_chat_team_recent",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "last_row_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
+              "expression": "id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"app\".\"bot_chat\".\"deleted_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1647,8 +1498,8 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "pk_bot_chat_id": {
-          "name": "pk_bot_chat_id",
+        "pk_bot_conversation_id": {
+          "name": "pk_bot_conversation_id",
           "columns": [
             "id"
           ]
@@ -1657,23 +1508,15 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "ck_bot_chat_kind": {
-          "name": "ck_bot_chat_kind",
-          "value": "\"app\".\"bot_chat\".\"kind\" in ('dm', 'group')"
-        },
-        "ck_bot_chat_dm_fields": {
-          "name": "ck_bot_chat_dm_fields",
-          "value": "(\"app\".\"bot_chat\".\"kind\" = 'dm' and \"app\".\"bot_chat\".\"owner_user_id\" is not null and \"app\".\"bot_chat\".\"bot_id\" is not null)\n        or (\"app\".\"bot_chat\".\"kind\" = 'group' and \"app\".\"bot_chat\".\"owner_user_id\" is null)"
-        },
-        "ck_bot_chat_generation": {
-          "name": "ck_bot_chat_generation",
-          "value": "\"app\".\"bot_chat\".\"generation\" >= 1 and \"app\".\"bot_chat\".\"compacted_up_to_seq\" >= 0"
+        "ck_bot_conversation_leader": {
+          "name": "ck_bot_conversation_leader",
+          "value": "\n    (\"app\".\"bot_conversation\".\"kind\" = 'direct' and \"app\".\"bot_conversation\".\"leader_bot_id\" is null) or (\"app\".\"bot_conversation\".\"kind\" = 'group' and \"app\".\"bot_conversation\".\"leader_bot_id\" is not null)\n  "
         }
       },
       "isRLSEnabled": false
     },
-    "app.bot_chat_member": {
-      "name": "bot_chat_member",
+    "app.bot_conversation_bot_setting": {
+      "name": "bot_conversation_bot_setting",
       "schema": "app",
       "columns": {
         "id": {
@@ -1703,8 +1546,99 @@
           "notNull": true,
           "default": "now()"
         },
-        "chat_id": {
-          "name": "chat_id",
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "model_id": {
+          "name": "model_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "thinking_level": {
+          "name": "thinking_level",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_conversation_bot_setting_id": {
+          "name": "pk_bot_conversation_bot_setting_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_conversation_bot_setting": {
+          "name": "uk_bot_conversation_bot_setting",
+          "nullsNotDistinct": false,
+          "columns": [
+            "conversation_id",
+            "bot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_conversation_bot_thinking": {
+          "name": "ck_bot_conversation_bot_thinking",
+          "value": "\"app\".\"bot_conversation_bot_setting\".\"thinking_level\" in ('off', 'minimal', 'low', 'medium', 'high', 'xhigh')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_conversation_member": {
+      "name": "bot_conversation_member",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "conversation_id": {
+          "name": "conversation_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -1735,11 +1669,11 @@
         }
       },
       "indexes": {
-        "uk_bot_chat_member_active": {
-          "name": "uk_bot_chat_member_active",
+        "uk_bot_conversation_member_active": {
+          "name": "uk_bot_conversation_member_active",
           "columns": [
             {
-              "expression": "chat_id",
+              "expression": "conversation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1758,13 +1692,13 @@
             }
           ],
           "isUnique": true,
-          "where": "\"app\".\"bot_chat_member\".\"removed_at\" is null",
+          "where": "\"app\".\"bot_conversation_member\".\"removed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
         },
-        "idx_bot_chat_member_lookup": {
-          "name": "idx_bot_chat_member_lookup",
+        "idx_bot_conversation_member_access": {
+          "name": "idx_bot_conversation_member_access",
           "columns": [
             {
               "expression": "team_id",
@@ -1783,10 +1717,16 @@
               "isExpression": false,
               "asc": true,
               "nulls": "last"
+            },
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
             }
           ],
           "isUnique": false,
-          "where": "\"app\".\"bot_chat_member\".\"removed_at\" is null",
+          "where": "\"app\".\"bot_conversation_member\".\"removed_at\" is null",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -1794,8 +1734,8 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "pk_bot_chat_member_id": {
-          "name": "pk_bot_chat_member_id",
+        "pk_bot_conversation_member_id": {
+          "name": "pk_bot_conversation_member_id",
           "columns": [
             "id"
           ]
@@ -1804,15 +1744,15 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "ck_bot_chat_member_kind": {
-          "name": "ck_bot_chat_member_kind",
-          "value": "\"app\".\"bot_chat_member\".\"member_kind\" in ('user', 'bot')"
+        "ck_bot_conversation_member_kind": {
+          "name": "ck_bot_conversation_member_kind",
+          "value": "\"app\".\"bot_conversation_member\".\"member_kind\" in ('user', 'bot')"
         }
       },
       "isRLSEnabled": false
     },
-    "app.bot_chat_row": {
-      "name": "bot_chat_row",
+    "app.bot_event": {
+      "name": "bot_event",
       "schema": "app",
       "columns": {
         "id": {
@@ -1842,42 +1782,29 @@
           "notNull": true,
           "default": "now()"
         },
-        "chat_id": {
-          "name": "chat_id",
+        "conversation_id": {
+          "name": "conversation_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "seq": {
-          "name": "seq",
+        "sequence": {
+          "name": "sequence",
           "type": "bigint",
           "primaryKey": false,
-          "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "bot_chat_row_seq_seq",
-            "schema": "app",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "9223372036854775807",
-            "cache": "1",
-            "cycle": false
-          }
+          "notNull": true
         },
-        "updated_seq": {
-          "name": "updated_seq",
-          "type": "bigint",
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
           "primaryKey": false,
-          "notNull": true,
-          "default": "nextval('app.bot_chat_row_updated_seq')"
+          "notNull": true
         },
-        "generation": {
-          "name": "generation",
+        "run_sequence": {
+          "name": "run_sequence",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true,
-          "default": 1
+          "notNull": false
         },
         "kind": {
           "name": "kind",
@@ -1885,189 +1812,50 @@
           "primaryKey": false,
           "notNull": true
         },
-        "speaker_kind": {
-          "name": "speaker_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "speaker_id": {
-          "name": "speaker_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "run_id": {
-          "name": "run_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "client_request_id": {
-          "name": "client_request_id",
-          "type": "varchar(120)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "body": {
-          "name": "body",
+        "payload": {
+          "name": "payload",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true
         }
       },
-      "indexes": {
-        "uk_bot_chat_row_seq": {
-          "name": "uk_bot_chat_row_seq",
-          "columns": [
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "uk_bot_chat_row_client_req": {
-          "name": "uk_bot_chat_row_client_req",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "client_request_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"bot_chat_row\".\"client_request_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_chat_row_chat_seq": {
-          "name": "idx_bot_chat_row_chat_seq",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_chat_row_chat_gen_seq": {
-          "name": "idx_bot_chat_row_chat_gen_seq",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "generation",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_chat_row_chat_updated": {
-          "name": "idx_bot_chat_row_chat_updated",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_chat_row_run": {
-          "name": "idx_bot_chat_row_run",
-          "columns": [
-            {
-              "expression": "run_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "seq",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "pk_bot_chat_row_id": {
-          "name": "pk_bot_chat_row_id",
+        "pk_bot_event_id": {
+          "name": "pk_bot_event_id",
           "columns": [
             "id"
           ]
         }
       },
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "uk_bot_event_sequence": {
+          "name": "uk_bot_event_sequence",
+          "nullsNotDistinct": false,
+          "columns": [
+            "conversation_id",
+            "sequence"
+          ]
+        },
+        "uk_bot_event_run_sequence": {
+          "name": "uk_bot_event_run_sequence",
+          "nullsNotDistinct": false,
+          "columns": [
+            "run_id",
+            "run_sequence"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
-        "ck_bot_chat_row_kind": {
-          "name": "ck_bot_chat_row_kind",
-          "value": "\"app\".\"bot_chat_row\".\"kind\" in (\n        'user_message',\n        'assistant_message',\n        'tool_call',\n        'approval_card',\n        'subagent_status',\n        'routine_banner',\n        'divider',\n        'system_notice'\n      )"
+        "ck_bot_event_sequence": {
+          "name": "ck_bot_event_sequence",
+          "value": "\"app\".\"bot_event\".\"sequence\" > 0 and (\"app\".\"bot_event\".\"run_sequence\" is null or \"app\".\"bot_event\".\"run_sequence\" > 0)"
         },
-        "ck_bot_chat_row_speaker": {
-          "name": "ck_bot_chat_row_speaker",
-          "value": "\"app\".\"bot_chat_row\".\"speaker_kind\" in ('user', 'bot', 'system')"
-        },
-        "ck_bot_chat_row_generation": {
-          "name": "ck_bot_chat_row_generation",
-          "value": "\"app\".\"bot_chat_row\".\"generation\" >= 1"
+        "ck_bot_event_kind": {
+          "name": "ck_bot_event_kind",
+          "value": "\"app\".\"bot_event\".\"kind\" in ('run_status', 'output_delta', 'tool_activity', 'message_committed', 'compaction_started', 'compaction_finished', 'resumed', 'steer_delivered', 'follow_up_delivered', 'reply_skipped', 'mcp_call_started', 'mcp_call_finished', 'relay_paused', 'relay_finished')"
         }
       },
       "isRLSEnabled": false
@@ -2376,8 +2164,8 @@
           "notNull": true,
           "default": false
         },
-        "source_chat_id": {
-          "name": "source_chat_id",
+        "source_conversation_id": {
+          "name": "source_conversation_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
@@ -2387,6 +2175,19 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "source_kind": {
+          "name": "source_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'conversation'"
+        },
+        "source_detail": {
+          "name": "source_detail",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "updated_by_kind": {
           "name": "updated_by_kind",
@@ -2492,6 +2293,312 @@
         "ck_bot_memory_updater": {
           "name": "ck_bot_memory_updater",
           "value": "\"app\".\"bot_memory\".\"updated_by_kind\" in ('bot', 'user')"
+        },
+        "ck_bot_memory_source": {
+          "name": "ck_bot_memory_source",
+          "value": "\"app\".\"bot_memory\".\"source_kind\" in ('conversation', 'consolidation')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_memory_cursor": {
+      "name": "bot_memory_cursor",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "processed_until": {
+          "name": "processed_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_run_id": {
+          "name": "last_run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_result": {
+          "name": "last_result",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_memory_cursor_id": {
+          "name": "pk_bot_memory_cursor_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_memory_cursor_bot": {
+          "name": "uk_bot_memory_cursor_bot",
+          "nullsNotDistinct": false,
+          "columns": [
+            "bot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_memory_cursor_result": {
+          "name": "ck_bot_memory_cursor_result",
+          "value": "\"app\".\"bot_memory_cursor\".\"last_result\" in ('applied', 'no_change', 'skipped_budget', 'skipped_model', 'failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_message": {
+      "name": "bot_message",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "speaker_kind": {
+          "name": "speaker_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "speaker_id": {
+          "name": "speaker_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_request_id": {
+          "name": "client_request_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "branch_id": {
+          "name": "branch_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "edited_from_message_id": {
+          "name": "edited_from_message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "relay_id": {
+          "name": "relay_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_message_id": {
+          "name": "pk_bot_message_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_message_sequence": {
+          "name": "uk_bot_message_sequence",
+          "nullsNotDistinct": false,
+          "columns": [
+            "conversation_id",
+            "sequence"
+          ]
+        },
+        "uk_bot_message_client_request": {
+          "name": "uk_bot_message_client_request",
+          "nullsNotDistinct": false,
+          "columns": [
+            "conversation_id",
+            "client_request_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_message_sequence": {
+          "name": "ck_bot_message_sequence",
+          "value": "\"app\".\"bot_message\".\"sequence\" > 0"
+        },
+        "ck_bot_message_speaker": {
+          "name": "ck_bot_message_speaker",
+          "value": "\n    (\"app\".\"bot_message\".\"speaker_kind\" in ('user', 'bot') and \"app\".\"bot_message\".\"speaker_id\" is not null)\n    or (\"app\".\"bot_message\".\"speaker_kind\" = 'system' and \"app\".\"bot_message\".\"speaker_id\" is null)\n  "
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_message_feedback": {
+      "name": "bot_message_feedback",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rating": {
+          "name": "rating",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_message_feedback_id": {
+          "name": "pk_bot_message_feedback_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_message_feedback_message_user": {
+          "name": "uk_bot_message_feedback_message_user",
+          "nullsNotDistinct": false,
+          "columns": [
+            "message_id",
+            "user_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_message_feedback_rating": {
+          "name": "ck_bot_message_feedback_rating",
+          "value": "\"app\".\"bot_message_feedback\".\"rating\" in ('helpful', 'unhelpful')"
         }
       },
       "isRLSEnabled": false
@@ -2843,8 +2950,8 @@
       },
       "isRLSEnabled": false
     },
-    "app.bot_routine": {
-      "name": "bot_routine",
+    "app.bot_room_relay": {
+      "name": "bot_room_relay",
       "schema": "app",
       "columns": {
         "id": {
@@ -2874,189 +2981,86 @@
           "notNull": true,
           "default": "now()"
         },
-        "bot_id": {
-          "name": "bot_id",
+        "conversation_id": {
+          "name": "conversation_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "chat_id": {
-          "name": "chat_id",
+        "origin_message_id": {
+          "name": "origin_message_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "name": {
-          "name": "name",
-          "type": "varchar(100)",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "prompt": {
-          "name": "prompt",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "trigger_kind": {
-          "name": "trigger_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cron_expression": {
-          "name": "cron_expression",
-          "type": "varchar(80)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "timezone": {
-          "name": "timezone",
-          "type": "varchar(64)",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'Asia/Shanghai'"
-        },
-        "event_type": {
-          "name": "event_type",
-          "type": "varchar(60)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "event_project_id": {
-          "name": "event_project_id",
+        "trigger_user_id": {
+          "name": "trigger_user_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "execution_mode": {
-          "name": "execution_mode",
+        "status": {
+          "name": "status",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'in_chat'"
+          "default": "'running'"
         },
-        "enabled": {
-          "name": "enabled",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        },
-        "next_run_at": {
-          "name": "next_run_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_run_at": {
-          "name": "last_run_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "last_status": {
-          "name": "last_status",
+        "end_reason": {
+          "name": "end_reason",
           "type": "text",
           "primaryKey": false,
           "notNull": false
         },
-        "created_by": {
-          "name": "created_by",
-          "type": "uuid",
+        "hop_count": {
+          "name": "hop_count",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": true,
+          "default": 0
+        },
+        "reply_count": {
+          "name": "reply_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "continue_count": {
+          "name": "continue_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "pending_bot_ids": {
+          "name": "pending_bot_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         }
       },
       "indexes": {
-        "idx_bot_routine_due": {
-          "name": "idx_bot_routine_due",
+        "uk_bot_room_relay_conversation_active": {
+          "name": "uk_bot_room_relay_conversation_active",
           "columns": [
             {
-              "expression": "next_run_at",
+              "expression": "conversation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
             }
           ],
-          "isUnique": false,
-          "where": "\"app\".\"bot_routine\".\"enabled\" = true and \"app\".\"bot_routine\".\"trigger_kind\" = 'cron' and \"app\".\"bot_routine\".\"next_run_at\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_routine_event": {
-          "name": "idx_bot_routine_event",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "event_type",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "event_project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"app\".\"bot_routine\".\"enabled\" = true and \"app\".\"bot_routine\".\"trigger_kind\" = 'event'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_routine_bot": {
-          "name": "idx_bot_routine_bot",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "bot_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_routine_chat": {
-          "name": "idx_bot_routine_chat",
-          "columns": [
-            {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
+          "isUnique": true,
+          "where": "\"app\".\"bot_room_relay\".\"status\" in ('running', 'paused')",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3064,8 +3068,8 @@
       },
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "pk_bot_routine_id": {
-          "name": "pk_bot_routine_id",
+        "pk_bot_room_relay_id": {
+          "name": "pk_bot_room_relay_id",
           "columns": [
             "id"
           ]
@@ -3074,17 +3078,21 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "ck_bot_routine_trigger": {
-          "name": "ck_bot_routine_trigger",
-          "value": "(\"app\".\"bot_routine\".\"trigger_kind\" = 'cron' and \"app\".\"bot_routine\".\"cron_expression\" is not null and \"app\".\"bot_routine\".\"event_type\" is null)\n        or (\"app\".\"bot_routine\".\"trigger_kind\" = 'event' and \"app\".\"bot_routine\".\"event_type\" in ('pipeline.run.failed', 'pipeline.run.succeeded', 'bug.created', 'requirement.submitted_for_test') and \"app\".\"bot_routine\".\"cron_expression\" is null)"
+        "ck_bot_room_relay_status": {
+          "name": "ck_bot_room_relay_status",
+          "value": "\"app\".\"bot_room_relay\".\"status\" in ('running', 'paused', 'finished', 'stopped')"
         },
-        "ck_bot_routine_mode": {
-          "name": "ck_bot_routine_mode",
-          "value": "\"app\".\"bot_routine\".\"execution_mode\" in ('in_chat', 'alongside')"
+        "ck_bot_room_relay_counts": {
+          "name": "ck_bot_room_relay_counts",
+          "value": "\"app\".\"bot_room_relay\".\"hop_count\" >= 0 and \"app\".\"bot_room_relay\".\"reply_count\" >= 0 and \"app\".\"bot_room_relay\".\"continue_count\" >= 0 and \"app\".\"bot_room_relay\".\"version\" > 0"
         },
-        "ck_bot_routine_last_status": {
-          "name": "ck_bot_routine_last_status",
-          "value": "\"app\".\"bot_routine\".\"last_status\" is null or \"app\".\"bot_routine\".\"last_status\" in ('succeeded', 'failed', 'stopped', 'skipped')"
+        "ck_bot_room_relay_pending": {
+          "name": "ck_bot_room_relay_pending",
+          "value": "jsonb_typeof(\"app\".\"bot_room_relay\".\"pending_bot_ids\") = 'array'"
+        },
+        "ck_bot_room_relay_reason": {
+          "name": "ck_bot_room_relay_reason",
+          "value": "(\"app\".\"bot_room_relay\".\"status\" in ('finished', 'stopped')) = (\"app\".\"bot_room_relay\".\"end_reason\" is not null) and (\"app\".\"bot_room_relay\".\"end_reason\" is null or \"app\".\"bot_room_relay\".\"end_reason\" in ('completed', 'limit', 'stopped_by_member', 'budget_exhausted', 'ended_by_member'))"
         }
       },
       "isRLSEnabled": false
@@ -3120,11 +3128,17 @@
           "notNull": true,
           "default": "now()"
         },
-        "chat_id": {
-          "name": "chat_id",
+        "conversation_id": {
+          "name": "conversation_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "bot_id": {
           "name": "bot_id",
@@ -3138,42 +3152,62 @@
           "primaryKey": false,
           "notNull": true
         },
-        "trigger_row_id": {
-          "name": "trigger_row_id",
+        "trigger_message_id": {
+          "name": "trigger_message_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": false
         },
-        "parent_run_id": {
-          "name": "parent_run_id",
-          "type": "uuid",
+        "input_version": {
+          "name": "input_version",
+          "type": "integer",
           "primaryKey": false,
-          "notNull": false
+          "notNull": true
         },
-        "subagent_label": {
-          "name": "subagent_label",
-          "type": "varchar(80)",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "subagent_goal": {
-          "name": "subagent_goal",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "routine_id": {
-          "name": "routine_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "run_mode": {
-          "name": "run_mode",
+        "kind": {
+          "name": "kind",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'chat'"
+          "default": "'reply'"
+        },
+        "relay_id": {
+          "name": "relay_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "relay_role": {
+          "name": "relay_role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "hop": {
+          "name": "hop",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "resume_count": {
+          "name": "resume_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "is_skipped": {
+          "name": "is_skipped",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "relay_mentions": {
+          "name": "relay_mentions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         },
         "status": {
           "name": "status",
@@ -3181,18 +3215,6 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'queued'"
-        },
-        "pending_state": {
-          "name": "pending_state",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "result_summary": {
-          "name": "result_summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "failure_kind": {
           "name": "failure_kind",
@@ -3232,13 +3254,6 @@
           "notNull": true,
           "default": 0
         },
-        "resume_count": {
-          "name": "resume_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
         "stop_requested": {
           "name": "stop_requested",
           "type": "boolean",
@@ -3273,15 +3288,25 @@
         }
       },
       "indexes": {
-        "uk_bot_run_chat_bot_running": {
-          "name": "uk_bot_run_chat_bot_running",
+        "uk_bot_run_conversation_running": {
+          "name": "uk_bot_run_conversation_running",
           "columns": [
             {
-              "expression": "chat_id",
+              "expression": "conversation_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
-            },
+            }
+          ],
+          "isUnique": true,
+          "where": "\"app\".\"bot_run\".\"conversation_id\" is not null and \"app\".\"bot_run\".\"status\" = 'running'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "uk_bot_run_bot_consolidation_running": {
+          "name": "uk_bot_run_bot_consolidation_running",
+          "columns": [
             {
               "expression": "bot_id",
               "isExpression": false,
@@ -3290,7 +3315,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"app\".\"bot_run\".\"status\" = 'running' and \"app\".\"bot_run\".\"run_mode\" in ('chat', 'routine_in_chat')",
+          "where": "\"app\".\"bot_run\".\"kind\" = 'memory_consolidation' and \"app\".\"bot_run\".\"status\" = 'running'",
           "concurrently": false,
           "method": "btree",
           "with": {}
@@ -3322,32 +3347,11 @@
           "method": "btree",
           "with": {}
         },
-        "idx_bot_run_chat": {
-          "name": "idx_bot_run_chat",
+        "idx_bot_run_team_status": {
+          "name": "idx_bot_run_team_status",
           "columns": [
             {
-              "expression": "chat_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bot_run_parent": {
-          "name": "idx_bot_run_parent",
-          "columns": [
-            {
-              "expression": "parent_run_id",
+              "expression": "team_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3364,11 +3368,32 @@
           "method": "btree",
           "with": {}
         },
-        "idx_bot_run_team_status": {
-          "name": "idx_bot_run_team_status",
+        "idx_bot_run_task": {
+          "name": "idx_bot_run_task",
           "columns": [
             {
-              "expression": "team_id",
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_bot_run_relay": {
+          "name": "idx_bot_run_relay",
+          "columns": [
+            {
+              "expression": "relay_id",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -3414,29 +3439,517 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
-        "ck_bot_run_mode": {
-          "name": "ck_bot_run_mode",
-          "value": "\"app\".\"bot_run\".\"run_mode\" in ('chat', 'subagent', 'routine_in_chat', 'routine_alongside')"
-        },
         "ck_bot_run_status": {
           "name": "ck_bot_run_status",
-          "value": "\"app\".\"bot_run\".\"status\" in ('queued', 'running', 'waiting_approval', 'succeeded', 'failed', 'stopped')"
+          "value": "\"app\".\"bot_run\".\"status\" in ('queued', 'running', 'succeeded', 'failed', 'stopped')"
         },
         "ck_bot_run_failure": {
           "name": "ck_bot_run_failure",
-          "value": "\n    (\"app\".\"bot_run\".\"status\" = 'failed') = (\"app\".\"bot_run\".\"failure_kind\" is not null)\n    and (\"app\".\"bot_run\".\"failure_kind\" is null or \"app\".\"bot_run\".\"failure_kind\" in\n      ('model_error', 'model_quota', 'timeout', 'turn_limit', 'execution_interrupted', 'model_unavailable', 'tool_error',\n       'budget_exhausted', 'context_overflow'))\n  "
+          "value": "\n    (\"app\".\"bot_run\".\"status\" = 'failed') = (\"app\".\"bot_run\".\"failure_kind\" is not null)\n    and (\"app\".\"bot_run\".\"failure_kind\" is null or \"app\".\"bot_run\".\"failure_kind\" in\n      ('model_error', 'model_quota', 'timeout', 'turn_limit', 'execution_interrupted', 'model_unavailable', 'tool_error',\n       'budget_exhausted', 'session_unavailable', 'context_overflow'))\n  "
         },
         "ck_bot_run_counters": {
           "name": "ck_bot_run_counters",
-          "value": "\"app\".\"bot_run\".\"lease_epoch\" >= 0 and \"app\".\"bot_run\".\"turns\" >= 0"
+          "value": "\"app\".\"bot_run\".\"input_version\" >= 0 and \"app\".\"bot_run\".\"lease_epoch\" >= 0 and \"app\".\"bot_run\".\"turns\" >= 0"
+        },
+        "ck_bot_run_kind": {
+          "name": "ck_bot_run_kind",
+          "value": "\"app\".\"bot_run\".\"kind\" in ('reply', 'task', 'compact', 'memory_consolidation')"
+        },
+        "ck_bot_run_conversation": {
+          "name": "ck_bot_run_conversation",
+          "value": "(\"app\".\"bot_run\".\"kind\" = 'memory_consolidation') = (\"app\".\"bot_run\".\"conversation_id\" is null)"
         },
         "ck_bot_run_resume_count": {
           "name": "ck_bot_run_resume_count",
           "value": "\"app\".\"bot_run\".\"resume_count\" between 0 and 2"
         },
-        "ck_bot_run_subagent": {
-          "name": "ck_bot_run_subagent",
-          "value": "(\"app\".\"bot_run\".\"run_mode\" = 'subagent') = (\"app\".\"bot_run\".\"parent_run_id\" is not null)"
+        "ck_bot_run_relay_role": {
+          "name": "ck_bot_run_relay_role",
+          "value": "\"app\".\"bot_run\".\"relay_role\" in ('leader', 'mention', 'all', 'relay')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_run_input": {
+      "name": "bot_run_input",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "delivery_mode": {
+          "name": "delivery_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        }
+      },
+      "indexes": {
+        "idx_bot_run_input_pending": {
+          "name": "idx_bot_run_input_pending",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"app\".\"bot_run_input\".\"status\" = 'pending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_run_input_id": {
+          "name": "pk_bot_run_input_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_run_input_message": {
+          "name": "uk_bot_run_input_message",
+          "nullsNotDistinct": false,
+          "columns": [
+            "message_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_run_input_mode": {
+          "name": "ck_bot_run_input_mode",
+          "value": "\"app\".\"bot_run_input\".\"delivery_mode\" in ('steer', 'follow_up')"
+        },
+        "ck_bot_run_input_status": {
+          "name": "ck_bot_run_input_status",
+          "value": "\"app\".\"bot_run_input\".\"status\" in ('pending', 'delivering', 'delivered', 'requeued', 'withdrawn')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_run_token": {
+      "name": "bot_run_token",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lease_epoch": {
+          "name": "lease_epoch",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "idx_bot_run_token_run_epoch": {
+          "name": "idx_bot_run_token_run_epoch",
+          "columns": [
+            {
+              "expression": "run_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lease_epoch",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_run_token_id": {
+          "name": "pk_bot_run_token_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_run_token_hash": {
+          "name": "uk_bot_run_token_hash",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.bot_session": {
+      "name": "bot_session",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "format_version": {
+          "name": "format_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 3
+        },
+        "leaf_entry_id": {
+          "name": "leaf_entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "synced_message_sequence": {
+          "name": "synced_message_sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        },
+        "seeded_at": {
+          "name": "seeded_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'active'"
+        }
+      },
+      "indexes": {
+        "idx_bot_session_team": {
+          "name": "idx_bot_session_team",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_session_id": {
+          "name": "pk_bot_session_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_session_conversation_bot": {
+          "name": "uk_bot_session_conversation_bot",
+          "nullsNotDistinct": false,
+          "columns": [
+            "conversation_id",
+            "bot_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_session_status": {
+          "name": "ck_bot_session_status",
+          "value": "\"app\".\"bot_session\".\"status\" in ('active', 'detached', 'corrupted')"
+        },
+        "ck_bot_session_sequence": {
+          "name": "ck_bot_session_sequence",
+          "value": "\"app\".\"bot_session\".\"synced_message_sequence\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_session_entry": {
+      "name": "bot_session_entry",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "session_id": {
+          "name": "session_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entry_id": {
+          "name": "entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parent_entry_id": {
+          "name": "parent_entry_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "entry_type": {
+          "name": "entry_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sequence": {
+          "name": "sequence",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content": {
+          "name": "content",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_message_id": {
+          "name": "source_message_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "idx_bot_session_entry_source": {
+          "name": "idx_bot_session_entry_source",
+          "columns": [
+            {
+              "expression": "session_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "source_message_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_session_entry_id": {
+          "name": "pk_bot_session_entry_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_session_entry_session_entry": {
+          "name": "uk_bot_session_entry_session_entry",
+          "nullsNotDistinct": false,
+          "columns": [
+            "session_id",
+            "entry_id"
+          ]
+        },
+        "uk_bot_session_entry_session_sequence": {
+          "name": "uk_bot_session_entry_session_sequence",
+          "nullsNotDistinct": false,
+          "columns": [
+            "session_id",
+            "sequence"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_session_entry_sequence": {
+          "name": "ck_bot_session_entry_sequence",
+          "value": "\"app\".\"bot_session_entry\".\"sequence\" > 0"
         }
       },
       "isRLSEnabled": false
@@ -3515,8 +4028,8 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "app.bot_tool_policy": {
-      "name": "bot_tool_policy",
+    "app.bot_task": {
+      "name": "bot_task",
       "schema": "app",
       "columns": {
         "id": {
@@ -3546,24 +4059,364 @@
           "notNull": true,
           "default": "now()"
         },
-        "bot_id": {
-          "name": "bot_id",
+        "conversation_id": {
+          "name": "conversation_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
         },
-        "tool_name": {
-          "name": "tool_name",
-          "type": "varchar(100)",
+        "title": {
+          "name": "title",
+          "type": "varchar(200)",
           "primaryKey": false,
           "notNull": true
         },
-        "effect": {
-          "name": "effect",
+        "acceptance_criteria": {
+          "name": "acceptance_criteria",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "business_owner_id": {
+          "name": "business_owner_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "executor_bot_id": {
+          "name": "executor_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'allow'"
+          "default": "'pending'"
+        },
+        "wait_reason": {
+          "name": "wait_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "blocked": {
+          "name": "blocked",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "input_version": {
+          "name": "input_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "tagged_at": {
+          "name": "tagged_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "idx_bot_task_conversation": {
+          "name": "idx_bot_task_conversation",
+          "columns": [
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_bot_task_team_executor": {
+          "name": "idx_bot_task_team_executor",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "executor_bot_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_bot_task_team_inbox": {
+          "name": "idx_bot_task_team_inbox",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"app\".\"bot_task\".\"status\" = 'awaiting_review' or \"app\".\"bot_task\".\"blocked\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_task_id": {
+          "name": "pk_bot_task_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_task_status": {
+          "name": "ck_bot_task_status",
+          "value": "\"app\".\"bot_task\".\"status\" in ('pending', 'in_progress', 'waiting', 'awaiting_review', 'completed', 'cancelled')"
+        },
+        "ck_bot_task_wait_reason": {
+          "name": "ck_bot_task_wait_reason",
+          "value": "\n    (\"app\".\"bot_task\".\"status\" = 'waiting') = (\"app\".\"bot_task\".\"wait_reason\" is not null)\n    and (\"app\".\"bot_task\".\"wait_reason\" is null or \"app\".\"bot_task\".\"wait_reason\" in ('needs_input', 'run_failed', 'executor_unavailable', 'stopped'))\n  "
+        },
+        "ck_bot_task_version": {
+          "name": "ck_bot_task_version",
+          "value": "\"app\".\"bot_task\".\"version\" >= 1 and \"app\".\"bot_task\".\"input_version\" >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_task_handoff": {
+      "name": "bot_task_handoff",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "from_bot_id": {
+          "name": "from_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "to_bot_id": {
+          "name": "to_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "unfinished": {
+          "name": "unfinished",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "idx_bot_task_handoff_task": {
+          "name": "idx_bot_task_handoff_task",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_task_handoff_id": {
+          "name": "pk_bot_task_handoff_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_task_handoff_executor": {
+          "name": "ck_bot_task_handoff_executor",
+          "value": "\"app\".\"bot_task_handoff\".\"from_bot_id\" <> \"app\".\"bot_task_handoff\".\"to_bot_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_task_input": {
+      "name": "bot_task_input",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_version": {
+          "name": "input_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content": {
+          "name": "content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
         },
         "created_by": {
           "name": "created_by",
@@ -3575,29 +4428,266 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {
-        "pk_bot_tool_policy_id": {
-          "name": "pk_bot_tool_policy_id",
+        "pk_bot_task_input_id": {
+          "name": "pk_bot_task_input_id",
           "columns": [
             "id"
           ]
         }
       },
       "uniqueConstraints": {
-        "uk_bot_tool_policy_bot_tool": {
-          "name": "uk_bot_tool_policy_bot_tool",
+        "uk_bot_task_input_version": {
+          "name": "uk_bot_task_input_version",
           "nullsNotDistinct": false,
           "columns": [
-            "team_id",
-            "bot_id",
-            "tool_name"
+            "task_id",
+            "input_version"
           ]
         }
       },
       "policies": {},
       "checkConstraints": {
-        "ck_bot_tool_policy_effect": {
-          "name": "ck_bot_tool_policy_effect",
-          "value": "\"app\".\"bot_tool_policy\".\"effect\" in ('allow', 'deny')"
+        "ck_bot_task_input_version": {
+          "name": "ck_bot_task_input_version",
+          "value": "\"app\".\"bot_task_input\".\"input_version\" >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.bot_task_result": {
+      "name": "bot_task_result",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "completion_note": {
+          "name": "completion_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "evidence": {
+          "name": "evidence",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "submitted_by_bot_id": {
+          "name": "submitted_by_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "idx_bot_task_result_task": {
+          "name": "idx_bot_task_result_task",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_task_result_id": {
+          "name": "pk_bot_task_result_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_task_result_run": {
+          "name": "uk_bot_task_result_run",
+          "nullsNotDistinct": false,
+          "columns": [
+            "run_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.bot_task_review": {
+      "name": "bot_task_review",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "task_id": {
+          "name": "task_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "result_id": {
+          "name": "result_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decision": {
+          "name": "decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "comment": {
+          "name": "comment",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reviewer_user_id": {
+          "name": "reviewer_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "idx_bot_task_review_task": {
+          "name": "idx_bot_task_review_task",
+          "columns": [
+            {
+              "expression": "task_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_bot_task_review_id": {
+          "name": "pk_bot_task_review_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_bot_task_review_result": {
+          "name": "uk_bot_task_review_result",
+          "nullsNotDistinct": false,
+          "columns": [
+            "result_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_bot_task_review_decision": {
+          "name": "ck_bot_task_review_decision",
+          "value": "\"app\".\"bot_task_review\".\"decision\" in ('accepted', 'changes_requested')"
         }
       },
       "isRLSEnabled": false
@@ -3716,586 +4806,6 @@
           "value": "\"app\".\"bot_usage_daily\".\"input_tokens\" >= 0 and \"app\".\"bot_usage_daily\".\"output_tokens\" >= 0 and \"app\".\"bot_usage_daily\".\"cache_read_tokens\" >= 0 and \"app\".\"bot_usage_daily\".\"cache_write_tokens\" >= 0 and \"app\".\"bot_usage_daily\".\"cost_usd\" >= 0 and \"app\".\"bot_usage_daily\".\"unknown_cost_runs\" >= 0"
         }
       },
-      "isRLSEnabled": false
-    },
-    "app.bug": {
-      "name": "bug",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "phenomenon": {
-          "name": "phenomenon",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expected_behavior": {
-          "name": "expected_behavior",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reproduction": {
-          "name": "reproduction",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "reproduction_unknown": {
-          "name": "reproduction_unknown",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "evidence_text": {
-          "name": "evidence_text",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "evidence_url": {
-          "name": "evidence_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fix_owner_user_id": {
-          "name": "fix_owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "regression_owner_user_id": {
-          "name": "regression_owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "work_plan": {
-          "name": "work_plan",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_bug_project_status": {
-          "name": "idx_bug_project_status",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bug_project_updated": {
-          "name": "idx_bug_project_updated",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bug_project_owner": {
-          "name": "idx_bug_project_owner",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "fix_owner_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bug_team": {
-          "name": "idx_bug_team",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_bug_id": {
-          "name": "pk_bug_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_bug_project_number": {
-          "name": "uk_bug_project_number",
-          "nullsNotDistinct": false,
-          "columns": [
-            "project_id",
-            "number"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "ck_bug_status": {
-          "name": "ck_bug_status",
-          "value": "\"app\".\"bug\".\"status\" in ('pending', 'in_fix', 'in_regression', 'resolved', 'closed')"
-        },
-        "ck_bug_reproduction": {
-          "name": "ck_bug_reproduction",
-          "value": "(\"app\".\"bug\".\"reproduction_unknown\" = true) OR (\"app\".\"bug\".\"reproduction\" IS NOT NULL AND length(btrim(\"app\".\"bug\".\"reproduction\")) > 0)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.bug_collaborator": {
-      "name": "bug_collaborator",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "bug_id": {
-          "name": "bug_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_bug_collaborator_user": {
-          "name": "idx_bug_collaborator_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_bug_collaborator_id": {
-          "name": "pk_bug_collaborator_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_bug_collaborator": {
-          "name": "uk_bug_collaborator",
-          "nullsNotDistinct": false,
-          "columns": [
-            "bug_id",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "app.bug_regression": {
-      "name": "bug_regression",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "bug_id": {
-          "name": "bug_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempt": {
-          "name": "attempt",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fix_summary": {
-          "name": "fix_summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "fixer_user_id": {
-          "name": "fixer_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "verifier_user_id": {
-          "name": "verifier_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "result": {
-          "name": "result",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "failure_reason": {
-          "name": "failure_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "verified_at": {
-          "name": "verified_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "uk_bug_regression_pending": {
-          "name": "uk_bug_regression_pending",
-          "columns": [
-            {
-              "expression": "bug_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"bug_regression\".\"result\" = 'pending'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_bug_regression_bug": {
-          "name": "idx_bug_regression_bug",
-          "columns": [
-            {
-              "expression": "bug_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_bug_regression_id": {
-          "name": "pk_bug_regression_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_bug_regression_attempt": {
-          "name": "uk_bug_regression_attempt",
-          "nullsNotDistinct": false,
-          "columns": [
-            "bug_id",
-            "attempt"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "ck_bug_regression_result": {
-          "name": "ck_bug_regression_result",
-          "value": "\"app\".\"bug_regression\".\"result\" in ('pending', 'passed', 'failed', 'withdrawn')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.bug_requirement_link": {
-      "name": "bug_requirement_link",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "bug_id": {
-          "name": "bug_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requirement_id": {
-          "name": "requirement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_bug_requirement_link_requirement": {
-          "name": "idx_bug_requirement_link_requirement",
-          "columns": [
-            {
-              "expression": "requirement_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_bug_requirement_link_id": {
-          "name": "pk_bug_requirement_link_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_bug_requirement_link": {
-          "name": "uk_bug_requirement_link",
-          "nullsNotDistinct": false,
-          "columns": [
-            "bug_id",
-            "requirement_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "app.build_artifact": {
@@ -4886,7 +5396,7 @@
       "checkConstraints": {
         "ck_build_record_target_type": {
           "name": "ck_build_record_target_type",
-          "value": "\"app\".\"build_record_target\".\"target_type\" in ('requirement', 'bug')"
+          "value": "\"app\".\"build_record_target\".\"target_type\" = 'work_item'"
         }
       },
       "isRLSEnabled": false
@@ -5337,7 +5847,7 @@
       "checkConstraints": {
         "ck_code_reference_target_type": {
           "name": "ck_code_reference_target_type",
-          "value": "\"app\".\"code_reference\".\"target_type\" in ('requirement', 'bug')"
+          "value": "\"app\".\"code_reference\".\"target_type\" = 'work_item'"
         },
         "ck_code_reference_object_type": {
           "name": "ck_code_reference_object_type",
@@ -5475,7 +5985,7 @@
       "checkConstraints": {
         "ck_comment_entity_type": {
           "name": "ck_comment_entity_type",
-          "value": "\"app\".\"comment\".\"entity_type\" in ('project', 'requirement', 'bug')"
+          "value": "\"app\".\"comment\".\"entity_type\" in ('project', 'work_item')"
         }
       },
       "isRLSEnabled": false
@@ -8336,13 +8846,6 @@
           "notNull": true,
           "default": "'active'"
         },
-        "work_item_templates": {
-          "name": "work_item_templates",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
         "version": {
           "name": "version",
           "type": "integer",
@@ -9980,579 +10483,6 @@
         "ck_release_result_status": {
           "name": "ck_release_result_status",
           "value": "\"app\".\"release_result\".\"release_status\" in ('not_released', 'released', 'partially_released', 'unknown')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.requirement": {
-      "name": "requirement",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content_mode": {
-          "name": "content_mode",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "content_markdown": {
-          "name": "content_markdown",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_url": {
-          "name": "external_url",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "external_summary": {
-          "name": "external_summary",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "acceptance_criteria": {
-          "name": "acceptance_criteria",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "dev_owner_user_id": {
-          "name": "dev_owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "test_owner_user_id": {
-          "name": "test_owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "work_plan": {
-          "name": "work_plan",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'pending'"
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_requirement_project_status": {
-          "name": "idx_requirement_project_status",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_requirement_project_updated": {
-          "name": "idx_requirement_project_updated",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "updated_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_requirement_project_owner": {
-          "name": "idx_requirement_project_owner",
-          "columns": [
-            {
-              "expression": "project_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "dev_owner_user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "idx_requirement_team": {
-          "name": "idx_requirement_team",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_requirement_id": {
-          "name": "pk_requirement_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_requirement_project_number": {
-          "name": "uk_requirement_project_number",
-          "nullsNotDistinct": false,
-          "columns": [
-            "project_id",
-            "number"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "ck_requirement_content_mode": {
-          "name": "ck_requirement_content_mode",
-          "value": "\"app\".\"requirement\".\"content_mode\" in ('markdown', 'external_link')"
-        },
-        "ck_requirement_status": {
-          "name": "ck_requirement_status",
-          "value": "\"app\".\"requirement\".\"status\" in ('pending', 'in_development', 'submitted', 'in_testing', 'passed', 'cancelled')"
-        },
-        "ck_requirement_content_fields": {
-          "name": "ck_requirement_content_fields",
-          "value": "(\n    (\"app\".\"requirement\".\"content_mode\" = 'markdown' AND \"app\".\"requirement\".\"content_markdown\" IS NOT NULL AND length(btrim(\"app\".\"requirement\".\"content_markdown\")) > 0)\n    OR (\"app\".\"requirement\".\"content_mode\" = 'external_link' AND \"app\".\"requirement\".\"external_url\" IS NOT NULL AND length(btrim(\"app\".\"requirement\".\"external_url\")) > 0)\n  )"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.requirement_collaborator": {
-      "name": "requirement_collaborator",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requirement_id": {
-          "name": "requirement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_requirement_collaborator_user": {
-          "name": "idx_requirement_collaborator_user",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_requirement_collaborator_id": {
-          "name": "pk_requirement_collaborator_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_requirement_collaborator": {
-          "name": "uk_requirement_collaborator",
-          "nullsNotDistinct": false,
-          "columns": [
-            "requirement_id",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "app.requirement_owner": {
-      "name": "requirement_owner",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requirement_id": {
-          "name": "requirement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_requirement_owner_user": {
-          "name": "idx_requirement_owner_user",
-          "columns": [
-            {
-              "expression": "team_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_requirement_owner_id": {
-          "name": "pk_requirement_owner_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "uk_requirement_owner_role_user": {
-          "name": "uk_requirement_owner_role_user",
-          "nullsNotDistinct": false,
-          "columns": [
-            "requirement_id",
-            "role",
-            "user_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "ck_requirement_owner_role": {
-          "name": "ck_requirement_owner_role",
-          "value": "\"app\".\"requirement_owner\".\"role\" in ('development', 'test')"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.requirement_test_submission": {
-      "name": "requirement_test_submission",
-      "schema": "app",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "team_id": {
-          "name": "team_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "requirement_id": {
-          "name": "requirement_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "submitted_by_user_id": {
-          "name": "submitted_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "dev_owner_user_id": {
-          "name": "dev_owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "test_owner_user_id": {
-          "name": "test_owner_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "scope_note": {
-          "name": "scope_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "self_test_result": {
-          "name": "self_test_result",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "self_test_note": {
-          "name": "self_test_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "test_entry": {
-          "name": "test_entry",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version_note": {
-          "name": "version_note",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "idx_requirement_test_submission_requirement": {
-          "name": "idx_requirement_test_submission_requirement",
-          "columns": [
-            {
-              "expression": "requirement_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "pk_requirement_test_submission_id": {
-          "name": "pk_requirement_test_submission_id",
-          "columns": [
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "ck_requirement_test_submission_result": {
-          "name": "ck_requirement_test_submission_result",
-          "value": "\"app\".\"requirement_test_submission\".\"self_test_result\" in ('passed', 'has_failures', 'not_run', 'not_applicable')"
-        },
-        "ck_requirement_test_submission_note": {
-          "name": "ck_requirement_test_submission_note",
-          "value": "\"app\".\"requirement_test_submission\".\"self_test_result\" = 'passed' OR (\"app\".\"requirement_test_submission\".\"self_test_note\" IS NOT NULL AND length(btrim(\"app\".\"requirement_test_submission\".\"self_test_note\")) > 0)"
         }
       },
       "isRLSEnabled": false
@@ -12273,24 +12203,754 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "app.work_item": {
+      "name": "work_item",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'feature'"
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description_markdown": {
+          "name": "description_markdown",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'todo'"
+        },
+        "assignee_user_id": {
+          "name": "assignee_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checklist": {
+          "name": "checklist",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_work_item_project_status": {
+          "name": "idx_work_item_project_status",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_work_item_project_type": {
+          "name": "idx_work_item_project_type",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_work_item_project_updated": {
+          "name": "idx_work_item_project_updated",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_work_item_project_assignee": {
+          "name": "idx_work_item_project_assignee",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "assignee_user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_work_item_team": {
+          "name": "idx_work_item_team",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_work_item_id": {
+          "name": "pk_work_item_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_work_item_project_number": {
+          "name": "uk_work_item_project_number",
+          "nullsNotDistinct": false,
+          "columns": [
+            "project_id",
+            "number"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_work_item_type": {
+          "name": "ck_work_item_type",
+          "value": "\"app\".\"work_item\".\"type\" in ('feature', 'bug', 'chore')"
+        },
+        "ck_work_item_status": {
+          "name": "ck_work_item_status",
+          "value": "\"app\".\"work_item\".\"status\" in ('todo', 'in_progress', 'in_review', 'done', 'cancelled')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.work_item_link": {
+      "name": "work_item_link",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_item_id": {
+          "name": "source_item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_item_id": {
+          "name": "target_item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by_user_id": {
+          "name": "created_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_work_item_link_target": {
+          "name": "idx_work_item_link_target",
+          "columns": [
+            {
+              "expression": "target_item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_work_item_link_id": {
+          "name": "pk_work_item_link_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_work_item_link_pair": {
+          "name": "uk_work_item_link_pair",
+          "nullsNotDistinct": false,
+          "columns": [
+            "source_item_id",
+            "target_item_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_work_item_link_order": {
+          "name": "ck_work_item_link_order",
+          "value": "\"app\".\"work_item_link\".\"source_item_id\" < \"app\".\"work_item_link\".\"target_item_id\""
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.work_item_verification": {
+      "name": "work_item_verification",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "work_item_id": {
+          "name": "work_item_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "round": {
+          "name": "round",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "commits": {
+          "name": "commits",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "diff_stat": {
+          "name": "diff_stat",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "checks": {
+          "name": "checks",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "attachment_ids": {
+          "name": "attachment_ids",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "verdict": {
+          "name": "verdict",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "review_note": {
+          "name": "review_note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "submitted_by_user_id": {
+          "name": "submitted_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reviewed_by_user_id": {
+          "name": "reviewed_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reviewed_at": {
+          "name": "reviewed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "idx_work_item_verification_item": {
+          "name": "idx_work_item_verification_item",
+          "columns": [
+            {
+              "expression": "work_item_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "round",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "idx_work_item_verification_project": {
+          "name": "idx_work_item_verification_project",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_work_item_verification_id": {
+          "name": "pk_work_item_verification_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_work_item_verification_round": {
+          "name": "uk_work_item_verification_round",
+          "nullsNotDistinct": false,
+          "columns": [
+            "work_item_id",
+            "round"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_work_item_verification_verdict": {
+          "name": "ck_work_item_verification_verdict",
+          "value": "\"app\".\"work_item_verification\".\"verdict\" in ('pending', 'approved', 'rejected')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "app.work_tag": {
+      "name": "work_tag",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "name": {
+          "name": "name",
+          "type": "varchar(40)",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "normalized_name": {
+          "name": "normalized_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_work_tag_id": {
+          "name": "pk_work_tag_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_work_tag_team_name": {
+          "name": "uk_work_tag_team_name",
+          "nullsNotDistinct": false,
+          "columns": [
+            "team_id",
+            "normalized_name"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "app.work_tag_link": {
+      "name": "work_tag_link",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "team_id": {
+          "name": "team_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "tag_id": {
+          "name": "tag_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_kind": {
+          "name": "target_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "linked_by_kind": {
+          "name": "linked_by_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "linked_by_id": {
+          "name": "linked_by_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "idx_work_tag_link_target": {
+          "name": "idx_work_tag_link_target",
+          "columns": [
+            {
+              "expression": "team_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "target_kind",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "pk_work_tag_link_id": {
+          "name": "pk_work_tag_link_id",
+          "columns": [
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "uk_work_tag_link": {
+          "name": "uk_work_tag_link",
+          "nullsNotDistinct": false,
+          "columns": [
+            "tag_id",
+            "target_kind",
+            "target_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ck_work_tag_link_target": {
+          "name": "ck_work_tag_link_target",
+          "value": "\"app\".\"work_tag_link\".\"target_kind\" in ('conversation', 'task')"
+        },
+        "ck_work_tag_link_actor": {
+          "name": "ck_work_tag_link_actor",
+          "value": "\"app\".\"work_tag_link\".\"linked_by_kind\" in ('user', 'bot')"
+        }
+      },
+      "isRLSEnabled": false
     }
   },
   "enums": {},
   "schemas": {
     "app": "app"
   },
-  "sequences": {
-    "app.bot_chat_row_updated_seq": {
-      "name": "bot_chat_row_updated_seq",
-      "schema": "app",
-      "increment": "1",
-      "startWith": "1",
-      "minValue": "1",
-      "maxValue": "9223372036854775807",
-      "cache": "1",
-      "cycle": false
-    }
-  },
+  "sequences": {},
   "roles": {},
   "policies": {},
   "views": {},

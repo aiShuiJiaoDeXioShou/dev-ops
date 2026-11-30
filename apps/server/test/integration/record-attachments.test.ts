@@ -8,14 +8,12 @@ import { loadConfig } from '../../src/platform/config/env.ts'
 import { migrateDatabase } from '../../src/platform/database/migrate.ts'
 import { team, teamMember } from '../../src/modules/identity/identity.tables.ts'
 import { project } from '../../src/modules/projects/projects.tables.ts'
-import { requirement } from '../../src/modules/requirements/requirements.tables.ts'
-import { bug } from '../../src/modules/bugs/bugs.tables.ts'
 import { attachment } from '../../src/modules/attachments/attachments.tables.ts'
 import { createAttachmentStorageFixture } from '../support/attachment-storage.ts'
 import { createAuthenticatedUser } from '../support/auth.ts'
 import { FakeMailer } from '../support/fake-mailer.ts'
 
-test('需求与缺陷的附件绑定、最终集合更新、不可编辑与权限校验', { timeout: 120_000 }, async (t) => {
+test('统一事项的附件绑定、context/verification 分阶段隔离、增量追加与权限校验', { timeout: 120_000 }, async (t) => {
   const cleanup: Array<() => Promise<unknown>> = []
   t.after(async () => {
     const errors: unknown[] = []
@@ -113,24 +111,37 @@ test('需求与缺陷的附件绑定、最终集合更新、不可编辑与权�
     },
   ])
 
-  async function upload(cookie: string, projectIdValue = projectId, fileName = '证据.txt') {
+  async function upload(
+    cookie: string,
+    options: { projectId?: string; fileName?: string; contentType?: string; stage?: string; kind?: string } = {},
+  ) {
     const bytes = Buffer.from(`附件内容-${randomUUID()}`)
+    const headers: Record<string, string> = {
+      cookie,
+      'content-type': 'application/octet-stream',
+      'x-file-name': encodeURIComponent(options.fileName ?? '证据.txt'),
+      'x-file-type': options.contentType ?? 'text/plain',
+      'content-length': String(bytes.length),
+    }
+    if (options.stage) headers['x-attachment-stage'] = options.stage
+    if (options.kind) headers['x-attachment-kind'] = options.kind
     const response = await app.inject({
       method: 'POST',
-      url: `/api/v1/projects/${projectIdValue}/attachments`,
+      url: `/api/v1/projects/${options.projectId ?? projectId}/attachments`,
       payload: bytes,
-      headers: {
-        cookie,
-        'content-type': 'application/octet-stream',
-        'x-file-name': encodeURIComponent(fileName),
-        'x-file-type': 'text/plain',
-        'content-length': String(bytes.length),
-      },
+      headers,
     })
     assert.equal(response.statusCode, 200, response.body)
     const body = response.json()
     assert.equal(body.success, true, response.body)
-    return body.data.attachment as { id: string; fileName: string; sizeBytes: number; sha256: string }
+    return body.data.attachment as {
+      id: string
+      fileName: string
+      sizeBytes: number
+      sha256: string
+      stage: string
+      kind: string
+    }
   }
 
   async function attachmentStatus(attachmentId: string) {
@@ -141,151 +152,118 @@ test('需求与缺陷的附件绑定、最终集合更新、不可编辑与权�
     return row?.status
   }
 
-  const attachmentA = await upload(devUser.cookie, projectId, '需求证据A.txt')
-  const attachmentB = await upload(devUser.cookie, projectId, '需求证据B.txt')
+  const contextA = await upload(devUser.cookie, {
+    fileName: '设计稿A.html',
+    contentType: 'text/html',
+    stage: 'context',
+  })
+  const contextB = await upload(devUser.cookie, { fileName: '需求说明B.txt' })
+  assert.equal(contextA.stage, 'context')
+  assert.equal(contextA.kind, 'design')
 
-  const createdRequirement = await app.inject({
+  const created = await app.inject({
     method: 'POST',
-    url: `/api/v1/projects/${projectId}/requirements`,
+    url: `/api/v1/projects/${projectId}/work-items`,
     payload: {
-      title: '带附件的需求',
-      contentMode: 'markdown',
-      contentMarkdown: '正文',
-      attachmentIds: [attachmentA.id, attachmentB.id],
+      type: 'feature',
+      title: '带附件的统一事项',
+      descriptionMarkdown: '正文',
+      status: 'in_progress',
+      attachmentIds: [contextA.id, contextB.id],
     },
     headers: { cookie: devUser.cookie },
   })
-  assert.equal(createdRequirement.statusCode, 200, createdRequirement.body)
-  const createdRequirementBody = createdRequirement.json()
-  assert.equal(createdRequirementBody.success, true)
-  assert.deepEqual(
-    createdRequirementBody.data.attachments.map((item: { id: string }) => item.id).sort(),
-    [attachmentA.id, attachmentB.id].sort(),
-  )
-  const firstAttachment = createdRequirementBody.data.attachments.find(
-    (item: { id: string }) => item.id === attachmentA.id,
-  )
-  assert.equal(firstAttachment.fileName, '需求证据A.txt')
-  assert.equal(firstAttachment.sizeBytes, attachmentA.sizeBytes)
-  assert.equal(firstAttachment.sha256, attachmentA.sha256)
-  assert.equal(firstAttachment.uploadedBy.userId, devUser.userId)
-  assert.equal(firstAttachment.downloadUrl, `/api/v1/attachments/${attachmentA.id}/download`)
-  assert.equal(await attachmentStatus(attachmentA.id), 'bound')
-  const requirementId = createdRequirementBody.data.id as string
+  assert.equal(created.statusCode, 200, created.body)
+  const item = created.json().data
+  const itemId = item.id as string
+  assert.deepEqual(item.attachments.map((att: { id: string }) => att.id).sort(), [contextA.id, contextB.id].sort())
+  assert.equal(await attachmentStatus(contextA.id), 'bound')
 
-  const attachmentC = await upload(devUser.cookie)
-  const updatedRequirement = await app.inject({
+  // 提交验证截图（stage=verification）后，再覆盖编辑 context attachmentIds 不应误删验证截图。
+  const shot = await upload(devUser.cookie, {
+    fileName: 'desktop-1440.png',
+    contentType: 'image/png',
+    stage: 'verification',
+    kind: 'screenshot',
+  })
+  assert.equal(shot.stage, 'verification')
+  assert.equal(shot.kind, 'screenshot')
+
+  const submitted = await app.inject({
     method: 'POST',
-    url: `/api/v1/requirements/${requirementId}/update`,
-    payload: { version: 1, attachmentIds: [attachmentA.id, attachmentC.id] },
+    url: `/api/v1/work-items/${itemId}/submit`,
+    payload: {
+      version: 1,
+      summary: '附带验收截图',
+      attachmentIds: [shot.id],
+    },
     headers: { cookie: devUser.cookie },
   })
-  assert.equal(updatedRequirement.statusCode, 200, updatedRequirement.body)
-  assert.equal(updatedRequirement.json().data.version, 2)
-  assert.deepEqual(
-    updatedRequirement
-      .json()
-      .data.attachments.map((item: { id: string }) => item.id)
-      .sort(),
-    [attachmentA.id, attachmentC.id].sort(),
-  )
-  assert.equal(await attachmentStatus(attachmentB.id), 'removed', '最终集合中缺失的附件应被移除')
-  assert.equal(await attachmentStatus(attachmentA.id), 'bound')
-  assert.equal(await attachmentStatus(attachmentC.id), 'bound')
+  assert.equal(submitted.json().success, true, submitted.body)
+  assert.equal(submitted.json().data.item.status, 'in_review')
+  assert.equal(submitted.json().data.verification.attachments[0].id, shot.id)
 
-  const crossProjectAttachment = await upload(devUser.cookie, otherProjectId, '跨项目.txt')
+  const contextC = await upload(devUser.cookie, { fileName: '补充设计.txt' })
+  const updated = await app.inject({
+    method: 'POST',
+    url: `/api/v1/work-items/${itemId}/update`,
+    payload: { version: submitted.json().data.item.version, attachmentIds: [contextA.id, contextC.id] },
+    headers: { cookie: devUser.cookie },
+  })
+  assert.equal(updated.statusCode, 200, updated.body)
+  assert.equal(updated.json().success, true, updated.body)
+  assert.deepEqual(
+    updated
+      .json()
+      .data.attachments.map((att: { id: string }) => att.id)
+      .sort(),
+    [contextA.id, contextC.id, shot.id].sort(),
+    '覆盖 context 附件列表时必须完整保留 verification 截图',
+  )
+  assert.equal(await attachmentStatus(contextB.id), 'removed')
+  assert.equal(await attachmentStatus(shot.id), 'bound')
+
+  // 增量追加附件不影响已有附件。
+  const extra = await upload(devUser.cookie, { fileName: '增量截图.png', contentType: 'image/png' })
+  const appended = await app.inject({
+    method: 'POST',
+    url: `/api/v1/work-items/${itemId}/update`,
+    payload: {
+      version: updated.json().data.version,
+      addAttachmentIds: [extra.id],
+      addAttachmentStage: 'verification',
+    },
+    headers: { cookie: devUser.cookie },
+  })
+  assert.equal(appended.json().success, true, appended.body)
+  assert.equal(appended.json().data.attachments.length, 4)
+
+  // 跨项目附件绑定必须失败且保留原临时状态。
+  const crossProjectAttachment = await upload(devUser.cookie, { projectId: otherProjectId, fileName: '跨项目.txt' })
   const crossProject = await app.inject({
     method: 'POST',
-    url: `/api/v1/projects/${projectId}/requirements`,
-    payload: {
-      title: '跨项目附件',
-      contentMode: 'markdown',
-      contentMarkdown: '正文',
-      attachmentIds: [crossProjectAttachment.id],
-    },
+    url: `/api/v1/projects/${projectId}/work-items`,
+    payload: { type: 'bug', title: '跨项目附件', attachmentIds: [crossProjectAttachment.id] },
     headers: { cookie: devUser.cookie },
   })
-  assert.equal(crossProject.json().success, false)
   assert.equal(crossProject.json().code, 'ATTACHMENT_INVALID')
-  assert.equal(await attachmentStatus(crossProjectAttachment.id), 'temp', '跨项目绑定失败不得留下部分结果')
+  assert.equal(await attachmentStatus(crossProjectAttachment.id), 'temp')
 
-  // 需求进入不可编辑状态后，即使只改附件也拒绝。
-  await app.db.update(requirement).set({ status: 'submitted' }).where(eq(requirement.id, requirementId))
-  const frozenRequirement = await app.inject({
+  // 开发者不能通过覆盖 attachmentIds 移除他人上传的附件，整次更新回滚。
+  const adminAttachment = await upload(adminUser.cookie, { fileName: '管理员上传.txt' })
+  const adminItem = await app.inject({
     method: 'POST',
-    url: `/api/v1/requirements/${requirementId}/update`,
-    payload: { version: 2, attachmentIds: [attachmentA.id] },
-    headers: { cookie: devUser.cookie },
-  })
-  assert.equal(frozenRequirement.json().success, false)
-  assert.equal(frozenRequirement.json().code, 'INVALID_TRANSITION')
-  assert.equal(await attachmentStatus(attachmentC.id), 'bound', '不可编辑状态失败不得移除附件')
-
-  // 开发者不能通过"最终集合"删除他人上传的附件，整次更新回滚。
-  const adminAttachment = await upload(adminUser.cookie, projectId, '管理员上传.txt')
-  const adminRequirement = await app.inject({
-    method: 'POST',
-    url: `/api/v1/projects/${projectId}/requirements`,
-    payload: {
-      title: '管理员的需求',
-      contentMode: 'markdown',
-      contentMarkdown: '正文',
-      attachmentIds: [adminAttachment.id],
-    },
+    url: `/api/v1/projects/${projectId}/work-items`,
+    payload: { type: 'chore', title: '管理员事项', attachmentIds: [adminAttachment.id] },
     headers: { cookie: adminUser.cookie },
   })
-  assert.equal(adminRequirement.statusCode, 200, adminRequirement.body)
-  const adminRequirementId = adminRequirement.json().data.id as string
+  const adminItemId = adminItem.json().data.id as string
   const forbiddenRemove = await app.inject({
     method: 'POST',
-    url: `/api/v1/requirements/${adminRequirementId}/update`,
+    url: `/api/v1/work-items/${adminItemId}/update`,
     payload: { version: 1, attachmentIds: [] },
     headers: { cookie: devUser.cookie },
   })
-  assert.equal(forbiddenRemove.json().success, false)
   assert.equal(forbiddenRemove.json().code, 'FORBIDDEN')
   assert.equal(await attachmentStatus(adminAttachment.id), 'bound', '越权移除应整体回滚')
-
-  // 缺陷侧复用同一绑定能力。
-  const bugAttachmentA = await upload(devUser.cookie)
-  const bugAttachmentB = await upload(devUser.cookie)
-  const createdBug = await app.inject({
-    method: 'POST',
-    url: `/api/v1/projects/${projectId}/bugs`,
-    payload: {
-      title: '带附件的缺陷',
-      phenomenon: '现象',
-      expectedBehavior: '预期',
-      reproductionUnknown: true,
-      attachmentIds: [bugAttachmentA.id, bugAttachmentB.id],
-    },
-    headers: { cookie: devUser.cookie },
-  })
-  assert.equal(createdBug.statusCode, 200, createdBug.body)
-  assert.equal(createdBug.json().data.attachments.length, 2)
-  const bugId = createdBug.json().data.id as string
-
-  const updatedBug = await app.inject({
-    method: 'POST',
-    url: `/api/v1/bugs/${bugId}/update`,
-    payload: { version: 1, attachmentIds: [bugAttachmentB.id] },
-    headers: { cookie: devUser.cookie },
-  })
-  assert.equal(updatedBug.statusCode, 200, updatedBug.body)
-  assert.deepEqual(
-    updatedBug.json().data.attachments.map((item: { id: string }) => item.id),
-    [bugAttachmentB.id],
-  )
-  assert.equal(await attachmentStatus(bugAttachmentA.id), 'removed')
-
-  await app.db.update(bug).set({ status: 'closed' }).where(eq(bug.id, bugId))
-  const frozenBug = await app.inject({
-    method: 'POST',
-    url: `/api/v1/bugs/${bugId}/update`,
-    payload: { version: 2, attachmentIds: [] },
-    headers: { cookie: devUser.cookie },
-  })
-  assert.equal(frozenBug.json().success, false)
-  assert.equal(frozenBug.json().code, 'INVALID_TRANSITION')
-  assert.equal(await attachmentStatus(bugAttachmentB.id), 'bound')
 })

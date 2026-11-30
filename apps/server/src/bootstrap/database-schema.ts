@@ -46,12 +46,7 @@ export {
   projectDashboardPullRequest,
   projectDashboardRepository,
 } from '../modules/projects/projects.dashboard.tables.ts'
-export {
-  requirement,
-  requirementCollaborator,
-  requirementTestSubmission,
-} from '../modules/requirements/requirements.tables.ts'
-export { bug, bugRequirementLink, bugRegression, bugCollaborator } from '../modules/bugs/bugs.tables.ts'
+export { workItem, workItemVerification, workItemLink } from '../modules/work-items/work-items.tables.ts'
 export { idempotencyRecord } from '../platform/database/idempotency.tables.ts'
 export {
   secret,
@@ -92,5 +87,3 @@ export {
   projectTemplateSelection,
   templateSnapshotLink,
 } from '../modules/knowledge/knowledge.tables.ts'
-
-export { requirementOwner } from '../modules/requirements/requirements.tables.ts'

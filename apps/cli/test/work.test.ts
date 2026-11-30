@@ -11,37 +11,39 @@ import { registerWorkCommands } from '../src/commands/work.ts'
 import type { CliContext } from '../src/lib/context.ts'
 import { reportError } from '../src/lib/errors.ts'
 import { normalizeRepositoryUrl } from '../src/lib/git.ts'
-import { addPlanTasks, computeWorkGaps, setPlanTasksDone, type WorkItemSnapshot } from '../src/lib/work-item.ts'
+import { computeWorkGaps, type WorkItemSnapshot } from '../src/lib/work-item.ts'
 import type { TrackedBinding } from '../src/lib/work-binding.ts'
 import { failureEnvelope, startStubServer, successEnvelope } from './support/stub-server.ts'
 
 const TEAM_ID = '10000000-0000-4000-8000-000000000001'
 const PROJECT_ID = '20000000-0000-4000-8000-000000000002'
 const REPOSITORY_ID = '30000000-0000-4000-8000-000000000003'
-const REQUIREMENT_ID = '40000000-0000-4000-8000-000000000004'
-const TEST_OWNER_ID = '50000000-0000-4000-8000-000000000005'
+const ITEM_ID = '40000000-0000-4000-8000-000000000004'
+const ATTACHMENT_ID = '60000000-0000-4000-8000-000000000006'
 const REMOTE_URL = 'https://github.com/acme/demo.git'
 
 interface RecordedRequest {
   method: string
   path: string
+  headers: IncomingMessage['headers']
   body: unknown
 }
 
-/** 桩服务里的需求状态；测试按需修改以覆盖不同流转分支。 */
-interface RequirementState {
-  status: string
+interface WorkItemState {
+  type: 'feature' | 'bug' | 'chore'
+  status: 'todo' | 'in_progress' | 'in_review' | 'done' | 'cancelled'
   version: number
-  plan: unknown[]
-  testOwners: Array<{ userId: string }>
+  title: string
   linkedCodeReferences: Array<{ objectType: string; remoteId: string }>
+  attachments: Array<{ id: string }>
+  verifications: Array<{ round: number }>
 }
 
 function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 }
 
-/** 创建带远端跟踪分支的临时仓库：origin 读地址指向 GitHub 以匹配项目仓库，推送地址指向本地裸仓库。 */
+/** 创建带远端跟踪分支的临时仓库。 */
 async function createRepository(t: TestContext): Promise<string> {
   const root = await mkdtemp(join(tmpdir(), 'devops-work-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -74,23 +76,30 @@ function pushToOrigin(cwd: string): void {
 async function readBody(request: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = []
   for await (const chunk of request) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
-  const text = Buffer.concat(chunks).toString('utf8')
-  return text.length === 0 ? undefined : JSON.parse(text)
+  const raw = Buffer.concat(chunks)
+  if (raw.length === 0) return undefined
+  const contentType = String(request.headers['content-type'] ?? '')
+  if (contentType.includes('application/octet-stream')) return raw
+  return JSON.parse(raw.toString('utf8'))
 }
 
-/** 模拟 `devops work` 用到的平台接口，记录全部请求。 */
-async function startPlatform(t: TestContext, state: RequirementState) {
+/** 模拟 `devops work` 依赖的统一事项平台接口并记录所有请求。 */
+async function startPlatform(t: TestContext, state: WorkItemState) {
   const requests: RecordedRequest[] = []
   const detail = () => ({
-    id: REQUIREMENT_ID,
+    id: ITEM_ID,
     projectId: PROJECT_ID,
     number: 12,
-    title: '登录页改版',
-    attachments: [],
-    ...state,
+    type: state.type,
+    title: state.title,
+    status: state.status,
+    version: state.version,
+    attachments: state.attachments,
+    verifications: state.verifications,
+    linkedCodeReferences: state.linkedCodeReferences,
   })
-  const routes: Record<string, (body: unknown) => unknown> = {
-    'GET /api/v1/me': () => ({ user: { id: TEST_OWNER_ID }, teams: [{ id: TEAM_ID }] }),
+  const routes: Record<string, (body: unknown, headers: IncomingMessage['headers']) => unknown> = {
+    'GET /api/v1/me': () => ({ user: { id: '50000000-0000-4000-8000-000000000005' }, teams: [{ id: TEAM_ID }] }),
     [`GET /api/v1/teams/${TEAM_ID}/projects`]: () => ({
       items: [{ id: PROJECT_ID }],
       page: 1,
@@ -100,42 +109,72 @@ async function startPlatform(t: TestContext, state: RequirementState) {
     [`GET /api/v1/projects/${PROJECT_ID}/repositories`]: () => [
       { id: REPOSITORY_ID, webUrl: 'https://github.com/acme/demo' },
     ],
-    [`GET /api/v1/projects/${PROJECT_ID}/requirements`]: () => ({
-      items: [{ id: REQUIREMENT_ID, number: 12 }],
+    [`GET /api/v1/projects/${PROJECT_ID}/work-items`]: () => ({
+      items: [{ id: ITEM_ID, number: 12 }],
       page: 1,
       pageSize: 100,
       total: 1,
     }),
-    [`GET /api/v1/requirements/${REQUIREMENT_ID}`]: detail,
-    [`POST /api/v1/requirements/${REQUIREMENT_ID}/start-development`]: () => {
-      state.status = 'in_development'
+    [`POST /api/v1/projects/${PROJECT_ID}/work-items`]: (body) => {
+      const payload = body as { type?: WorkItemState['type']; title?: string; status?: WorkItemState['status'] }
+      state.type = payload.type ?? 'feature'
+      state.title = payload.title ?? state.title
+      state.status = payload.status ?? 'todo'
+      return detail()
+    },
+    [`GET /api/v1/work-items/${ITEM_ID}`]: detail,
+    [`POST /api/v1/work-items/${ITEM_ID}/start`]: () => {
+      state.status = 'in_progress'
       state.version += 1
       return detail()
     },
-    [`POST /api/v1/requirements/${REQUIREMENT_ID}/update`]: () => {
+    [`POST /api/v1/work-items/${ITEM_ID}/update`]: () => {
       state.version += 1
       return detail()
     },
-    [`POST /api/v1/requirements/${REQUIREMENT_ID}/comments`]: () => ({ id: 'comment' }),
+    [`POST /api/v1/work-items/${ITEM_ID}/comments`]: () => ({ id: 'comment-1' }),
+    'GET /api/v1/attachments/policy': () => ({
+      maxFileBytes: 10_000_000,
+      maxFilesPerSubmit: 10,
+      maxFilesPerRecord: 50,
+      tempRetentionHours: 24,
+    }),
+    [`POST /api/v1/projects/${PROJECT_ID}/attachments`]: (_body, headers) => ({
+      attachment: {
+        id: ATTACHMENT_ID,
+        fileName: decodeURIComponent(String(headers['x-file-name'] ?? 'shot.png')),
+        sizeBytes: 4,
+        contentType: String(headers['x-file-type'] ?? 'image/png'),
+        sha256: 'a'.repeat(64),
+        stage: String(headers['x-attachment-stage'] ?? 'context'),
+        kind: String(headers['x-attachment-kind'] ?? 'screenshot'),
+        status: 'temp',
+        uploadedAt: '2026-11-26T00:00:00.000Z',
+      },
+    }),
     [`POST /api/v1/projects/${PROJECT_ID}/code-references`]: (body) => {
       if (typeof body === 'object' && body !== null && 'remoteId' in body && typeof body.remoteId === 'string') {
         state.linkedCodeReferences.push({ objectType: 'commit', remoteId: body.remoteId })
       }
       return { id: 'reference' }
     },
-    [`POST /api/v1/requirements/${REQUIREMENT_ID}/submit-test`]: () => {
-      state.status = 'submitted'
-      return { requirement: detail(), submission: {}, activityId: 'activity' }
+    [`POST /api/v1/work-items/${ITEM_ID}/submit`]: (body) => {
+      const payload = body as { draft?: boolean }
+      if (!payload.draft) state.status = 'in_review'
+      state.version += 1
+      const round = state.verifications.length + 1
+      state.verifications.push({ round })
+      return { item: detail(), verification: { id: 'ver-1', round }, activityId: 'activity-1' }
     },
   }
   const baseUrl = await startStubServer(t, async (incoming, response) => {
     const body = await readBody(incoming)
     const path = new URL(incoming.url ?? '/', 'http://stub.local').pathname
     const method = incoming.method ?? ''
-    requests.push({ method, path, body })
+    requests.push({ method, path, headers: incoming.headers, body })
     response.setHeader('content-type', 'application/json')
     const route = routes[`${method} ${path}`]
-    response.end(route ? successEnvelope(route(body)) : failureEnvelope('NOT_FOUND', '资源不存在'))
+    response.end(route ? successEnvelope(route(body, incoming.headers)) : failureEnvelope('NOT_FOUND', '资源不存在'))
   })
   return { baseUrl, requests }
 }
@@ -177,8 +216,17 @@ function envFor(baseUrl: string): NodeJS.ProcessEnv {
   return { DEV_OPS_SERVER: baseUrl, DEV_OPS_TOKEN: 'devops_pat_work_test_token' }
 }
 
-function freshState(overrides: Partial<RequirementState> = {}): RequirementState {
-  return { status: 'pending', version: 1, plan: [], testOwners: [], linkedCodeReferences: [], ...overrides }
+function freshState(overrides: Partial<WorkItemState> = {}): WorkItemState {
+  return {
+    type: 'feature',
+    status: 'todo',
+    version: 1,
+    title: '登录页改版',
+    linkedCodeReferences: [],
+    attachments: [],
+    verifications: [],
+    ...overrides,
+  }
 }
 
 function parseData(stdout: string): Record<string, unknown> {
@@ -189,19 +237,19 @@ function parseData(stdout: string): Record<string, unknown> {
   return { ...data }
 }
 
-test('work start 按 Git 远端找到项目，把待处理需求流转为开发中并写入私有绑定', async (t) => {
+test('work start 按 Git 远端找到项目，把待办事项流转为进行中并写入私有绑定', async (t) => {
   const cwd = await createRepository(t)
   const state = freshState()
   const { baseUrl, requests } = await startPlatform(t, state)
 
-  const result = await execute(cwd, ['work', 'start', 'REQ-12', '--json'], envFor(baseUrl))
+  const result = await execute(cwd, ['work', 'start', '#12', '--json'], envFor(baseUrl))
 
   assert.equal(result.code, 0, result.stderr)
   const data = parseData(result.stdout)
-  assert.equal(data.ref, 'REQ-12')
+  assert.equal(data.ref, '#12')
   assert.equal(data.transitioned, true)
-  assert.equal(data.status, 'in_development')
-  assert.ok(requests.some((request) => request.path.endsWith('/start-development')))
+  assert.equal(data.status, 'in_progress')
+  assert.ok(requests.some((request) => request.path.endsWith('/start')))
   const bindingPath = join(cwd, git(cwd, ['rev-parse', '--git-path', 'devops/active.json']))
   const binding: unknown = JSON.parse(await readFile(bindingPath, 'utf8'))
   assert.ok(typeof binding === 'object' && binding !== null && 'repositoryId' in binding)
@@ -209,16 +257,38 @@ test('work start 按 Git 远端找到项目，把待处理需求流转为开发�
   assert.equal(git(cwd, ['status', '--porcelain']), '', '绑定文件不应出现在工作区改动中')
 })
 
-test('work start 拒绝格式错误的事项引用并以参数错误退出', async (t) => {
+test('work start --new 一步创建事项并直接进入进行中', async (t) => {
   const cwd = await createRepository(t)
-  const result = await execute(cwd, ['work', 'start', 'TASK-1'])
-  assert.equal(result.code, 2)
-  assert.match(result.stderr, /REQ-<编号>/)
+  const state = freshState()
+  const { baseUrl, requests } = await startPlatform(t, state)
+
+  const result = await execute(cwd, ['work', 'start', '--new', 'bug', '修复登录抖动', '--json'], envFor(baseUrl))
+
+  assert.equal(result.code, 0, result.stderr)
+  const data = parseData(result.stdout)
+  assert.equal(data.created, true)
+  assert.equal(data.type, 'bug')
+  assert.equal(data.status, 'in_progress')
+  const createRequest = requests.find((request) => request.method === 'POST' && request.path.endsWith('/work-items'))
+  assert.deepEqual(createRequest?.body, {
+    type: 'bug',
+    title: '修复登录抖动',
+    status: 'in_progress',
+  })
 })
 
-test('work start --untracked 记录无需事项的原因，status 原样返回', async (t) => {
+test('work start 拒绝格式错误的事项引用并以参数错误退出', async (t) => {
   const cwd = await createRepository(t)
-  assert.equal((await execute(cwd, ['work', 'start', '--untracked', '只回答咨询'])).code, 0)
+  const state = freshState()
+  const { baseUrl } = await startPlatform(t, state)
+  const result = await execute(cwd, ['work', 'start', 'TASK-1'], envFor(baseUrl))
+  assert.equal(result.code, 2)
+  assert.match(result.stderr, /#<编号>/)
+})
+
+test('work start --skip 记录无需事项的原因，status 原样返回', async (t) => {
+  const cwd = await createRepository(t)
+  assert.equal((await execute(cwd, ['work', 'start', '--skip', '只回答咨询'])).code, 0)
   const status = await execute(cwd, ['work', 'status', '--json'])
   assert.equal(status.code, 0, status.stderr)
   assert.deepEqual(parseData(status.stdout), { binding: 'untracked', reason: '只回答咨询', gaps: [] })
@@ -231,41 +301,16 @@ test('work status 未绑定时不访问服务并返回 none', async (t) => {
   assert.deepEqual(parseData(result.stdout), { binding: 'none', gaps: [] })
 })
 
-test('work task add 在空规划中创建默认节点并按版本写回', async (t) => {
+test('work submit 采集真实提交、上传验证截图并流转至待验收', async (t) => {
   const cwd = await createRepository(t)
-  const state = freshState({ status: 'in_development' })
+  const state = freshState({ status: 'in_progress' })
   const { baseUrl, requests } = await startPlatform(t, state)
-  assert.equal((await execute(cwd, ['work', 'start', 'REQ-12'], envFor(baseUrl))).code, 0)
-
-  const result = await execute(cwd, ['work', 'task', 'add', '后端接口', '前端页面', '--json'], envFor(baseUrl))
-
-  assert.equal(result.code, 0, result.stderr)
-  assert.deepEqual(parseData(result.stdout).added, ['t1', 't2'])
-  const update = requests.find((request) => request.path.endsWith('/update'))
-  assert.deepEqual(update?.body, {
-    version: 1,
-    plan: [
-      {
-        id: 'develop',
-        title: '开发',
-        startsOn: null,
-        endsOn: null,
-        tasks: [
-          { id: 't1', title: '后端接口', startsOn: null, endsOn: null, done: false },
-          { id: 't2', title: '前端页面', startsOn: null, endsOn: null, done: false },
-        ],
-      },
-    ],
-  })
-})
-
-test('work status 在出现新提交后要求回写，deliver 关联提交、写记录并用默认测试负责人提测', async (t) => {
-  const cwd = await createRepository(t)
-  const state = freshState({ status: 'in_development', testOwners: [{ userId: TEST_OWNER_ID }] })
-  const { baseUrl, requests } = await startPlatform(t, state)
-  assert.equal((await execute(cwd, ['work', 'start', 'REQ-12'], envFor(baseUrl))).code, 0)
-  const sha = await commitFile(cwd, 'login.ts', 'export {}')
+  assert.equal((await execute(cwd, ['work', 'start', '12'], envFor(baseUrl))).code, 0)
+  const sha = await commitFile(cwd, 'login.ts', 'export const ok = true\n')
   pushToOrigin(cwd)
+
+  const shotPath = join(cwd, 'desktop-1440.png')
+  await writeFile(shotPath, Buffer.from([137, 80, 78, 71]))
 
   const before = parseData((await execute(cwd, ['work', 'status', '--json'], envFor(baseUrl))).stdout)
   const blocking = (before.gaps as Array<{ code: string; blocking: boolean }>).filter((gap) => gap.blocking)
@@ -274,27 +319,36 @@ test('work status 在出现新提交后要求回写，deliver 关联提交、写
     ['UNLINKED_COMMITS', 'UNREPORTED_COMMITS'],
   )
 
-  const delivered = await execute(
+  const submitted = await execute(
     cwd,
-    ['work', 'deliver', '--summary', '登录页', '--verification', 'pnpm check 通过', '--self-test', 'passed', '--json'],
+    ['work', 'submit', '--summary', '完成登录页改造', '--check', 'pnpm check:passed', '--attach', shotPath, '--json'],
     envFor(baseUrl),
   )
-  assert.equal(delivered.code, 0, delivered.stderr)
-  assert.deepEqual(parseData(delivered.stdout).transition, { status: 'submitted' })
+  assert.equal(submitted.code, 0, submitted.stderr)
+  const data = parseData(submitted.stdout)
+  assert.equal(data.status, 'in_review')
+  assert.equal(data.round, 1)
+
   const reference = requests.find((request) => request.path.endsWith('/code-references'))
   assert.deepEqual(reference?.body, {
-    targetType: 'requirement',
-    targetId: REQUIREMENT_ID,
+    targetType: 'work_item',
+    targetId: ITEM_ID,
     repositoryId: REPOSITORY_ID,
     objectType: 'commit',
     remoteId: sha,
   })
-  const submit = requests.find((request) => request.path.endsWith('/submit-test'))
-  assert.deepEqual(submit?.body, {
+  const upload = requests.find((request) => request.path.endsWith('/attachments'))
+  assert.equal(upload?.headers['x-attachment-stage'], 'verification')
+  assert.equal(upload?.headers['x-attachment-kind'], 'screenshot')
+
+  const submitReq = requests.find((request) => request.path.endsWith('/submit'))
+  assert.deepEqual(submitReq?.body, {
     version: 1,
-    testOwnerUserId: TEST_OWNER_ID,
-    scopeNote: '登录页',
-    selfTestResult: 'passed',
+    summary: '完成登录页改造',
+    commits: [{ sha, subject: '改动 login.ts', pushed: true }],
+    diffStat: '1 file changed, 1 insertion(+)',
+    checks: [{ name: 'pnpm check', status: 'passed' }],
+    attachmentIds: [ATTACHMENT_ID],
   })
 
   const after = parseData((await execute(cwd, ['work', 'status', '--json'], envFor(baseUrl))).stdout)
@@ -304,93 +358,56 @@ test('work status 在出现新提交后要求回写，deliver 关联提交、写
   )
 })
 
-test('work deliver 需求缺少自测结论时以参数错误退出且不访问服务', async (t) => {
-  const cwd = await createRepository(t)
-  const state = freshState({ status: 'in_development' })
-  const { baseUrl, requests } = await startPlatform(t, state)
-  assert.equal((await execute(cwd, ['work', 'start', 'REQ-12'], envFor(baseUrl))).code, 0)
-  const count = requests.length
-
-  const result = await execute(
-    cwd,
-    ['work', 'deliver', '--summary', '登录页', '--verification', '已测'],
-    envFor(baseUrl),
-  )
-
-  assert.equal(result.code, 2)
-  assert.match(result.stderr, /--self-test/)
-  assert.equal(requests.length, count)
-})
-
-test('work deliver 没有测试负责人时只回写记录并说明未提测原因', async (t) => {
-  const cwd = await createRepository(t)
-  const state = freshState({ status: 'in_development' })
-  const { baseUrl, requests } = await startPlatform(t, state)
-  assert.equal((await execute(cwd, ['work', 'start', 'REQ-12'], envFor(baseUrl))).code, 0)
-
-  const result = await execute(
-    cwd,
-    ['work', 'deliver', '--summary', '登录页', '--verification', '未运行检查', '--self-test', 'not_run', '--json'],
-    envFor(baseUrl),
-  )
-
-  assert.equal(result.code, 0, result.stderr)
-  const transition = parseData(result.stdout).transition as { status: string; skipped?: string }
-  assert.equal(transition.status, 'in_development')
-  assert.match(transition.skipped ?? '', /测试负责人/)
-  assert.ok(requests.some((request) => request.path.endsWith('/comments')))
-  assert.ok(!requests.some((request) => request.path.endsWith('/submit-test')))
-})
-
 test('work 命令在服务不可达时以退出码 1 失败', async (t) => {
   const cwd = await createRepository(t)
-  const result = await execute(cwd, ['work', 'start', 'REQ-12', '--timeout', '500'], envFor('http://127.0.0.1:9'))
+  const result = await execute(cwd, ['work', 'start', '#12', '--timeout', '500'], envFor('http://127.0.0.1:9'))
   assert.equal(result.code, 1)
   assert.equal(result.stdout, '')
 })
 
-test('computeWorkGaps 只在 HEAD 超过最近回写点时要求回写', () => {
+test('computeWorkGaps 只在 HEAD 超过最近回写点时阻断，工作区未提交改动仅作非阻断提醒', () => {
   const binding: TrackedBinding = {
     mode: 'tracked',
     projectId: PROJECT_ID,
     repositoryId: REPOSITORY_ID,
-    kind: 'requirement',
-    itemId: REQUIREMENT_ID,
+    itemId: ITEM_ID,
     number: 12,
     title: '登录页改版',
     baseSha: 'base',
     startedAt: '2026-11-26T00:00:00.000Z',
     reported: { head: 'head-1', at: '2026-11-26T01:00:00.000Z' },
-    delivered: null,
+    submitted: null,
   }
   const item: WorkItemSnapshot = {
-    kind: 'requirement',
-    id: REQUIREMENT_ID,
-    ref: 'REQ-12',
+    id: ITEM_ID,
+    ref: '#12',
     number: 12,
+    type: 'feature',
     title: '登录页改版',
-    status: 'in_development',
+    status: 'in_progress',
     version: 3,
     projectId: PROJECT_ID,
-    plan: [],
-    attachmentIds: [],
+    attachmentCount: 0,
+    verificationCount: 0,
     linkedCommitShas: [],
-    testOwnerUserIds: [TEST_OWNER_ID],
   }
   const commits = [{ sha: 'head-1', subject: '改动', isPushed: false, isLinked: false }]
-  const codes = (head: string, workspaces: string[] = []) =>
-    computeWorkGaps({ binding, item, commits, head, workspaces }).map((gap) => gap.code)
+  const gaps = (head: string, dirtyFiles: string[] = []) =>
+    computeWorkGaps({ binding, item, commits, head, dirtyFiles })
 
-  assert.deepEqual(codes('head-1'), [])
-  assert.deepEqual(codes('head-2'), ['UNREPORTED_COMMITS'])
-  assert.deepEqual(codes('head-1', ['apps/server', 'apps/web']), ['PLAN_EMPTY'])
-})
-
-test('规划待办增删改校验节点与编号', () => {
-  const { plan } = addPlanTasks([], ['接口'], undefined)
-  assert.throws(() => addPlanTasks(plan, ['页面'], 'missing'), /规划节点不存在/)
-  assert.equal(setPlanTasksDone(plan, ['t1'], true)[0]?.tasks[0]?.done, true)
-  assert.throws(() => setPlanTasksDone(plan, ['t9'], true), /待办不存在/)
+  assert.deepEqual(
+    gaps('head-1').map((gap) => gap.code),
+    [],
+  )
+  assert.deepEqual(
+    gaps('head-2').map((gap) => gap.code),
+    ['UNREPORTED_COMMITS'],
+  )
+  const dirty = gaps('head-1', ['apps/web/src/main.tsx'])
+  assert.deepEqual(
+    dirty.map((gap) => ({ code: gap.code, blocking: gap.blocking })),
+    [{ code: 'DIRTY_WORKTREE', blocking: false }],
+  )
 })
 
 test('normalizeRepositoryUrl 统一 HTTPS、SSH 与 scp 形式', () => {

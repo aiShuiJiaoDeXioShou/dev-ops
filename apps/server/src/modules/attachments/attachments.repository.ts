@@ -1,7 +1,12 @@
 import { and, asc, count, eq, exists, inArray, isNotNull, isNull, lt, ne, or } from 'drizzle-orm'
 import type { Database } from '../../platform/database/client.ts'
 import { project } from '../projects/projects.tables.ts'
-import { attachment, type AttachmentTargetType } from './attachments.tables.ts'
+import {
+  attachment,
+  type AttachmentKind,
+  type AttachmentStage,
+  type AttachmentTargetType,
+} from './attachments.tables.ts'
 
 type TransactionDatabase = Parameters<Parameters<Database['transaction']>[0]>[0]
 export type AttachmentExecutor = Database | TransactionDatabase
@@ -30,6 +35,8 @@ export type NewAttachment = (
   sizeBytes: number
   contentType: string | null
   sha256: string
+  stage?: AttachmentStage
+  kind?: AttachmentKind
   uploadedByUserId: string
 }
 
@@ -81,6 +88,8 @@ export async function insertAttachment(executor: AttachmentExecutor, input: NewA
       size_bytes: input.sizeBytes,
       content_type: input.contentType,
       sha256: input.sha256,
+      stage: input.stage ?? 'context',
+      kind: input.kind ?? 'other',
       uploaded_by_user_id: input.uploadedByUserId,
     })
     .returning()
@@ -91,13 +100,19 @@ export async function insertAttachment(executor: AttachmentExecutor, input: NewA
 /**
  * 将临时附件绑定到业务目标。
  * @param executor 事务连接。
- * @param input 附件标识与目标。
+ * @param input 附件标识、目标与可选阶段/分类覆盖。
  * @returns 更新后的附件行；附件已不是 temp 时返回 undefined，由调用方判定冲突。
  * @remarks 以 status='temp' 作为条件更新，与清理任务并发时只有一方成功。
  */
 export async function bindAttachment(
   executor: AttachmentExecutor,
-  input: { attachmentId: string; targetType: AttachmentTargetType; targetId: string },
+  input: {
+    attachmentId: string
+    targetType: AttachmentTargetType
+    targetId: string
+    stage?: AttachmentStage
+    kind?: AttachmentKind
+  },
 ): Promise<AttachmentRow | undefined> {
   const now = new Date()
   const [row] = await executor
@@ -106,6 +121,8 @@ export async function bindAttachment(
       status: 'bound',
       target_type: input.targetType,
       target_id: input.targetId,
+      ...(input.stage === undefined ? {} : { stage: input.stage }),
+      ...(input.kind === undefined ? {} : { kind: input.kind }),
       bound_at: now,
       updated_at: now,
     })

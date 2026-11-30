@@ -138,7 +138,7 @@ test(
     )
 
     // 验证需求确实写入数据库，并且活动日志记录了 via_bot_id！
-    const reqList = await get(`/projects/${projectId}/requirements`)
+    const reqList = await get(`/projects/${projectId}/work-items?type=feature`)
     assert.equal(reqList.code, 'OK')
     assert.equal(reqList.data.items.length, 1)
     assert.equal(reqList.data.items[0].title, 'Bot 创建的灰度需求')
@@ -205,7 +205,7 @@ test(
       async () => (await db.select({ status: botRun.status }).from(botRun).where(eq(botRun.id, runDId)))[0]?.status,
       (status) => status === 'succeeded',
     )
-    assert.equal((await get(`/projects/${projectId}/requirements`)).data.items.length, 3)
+    assert.equal((await get(`/projects/${projectId}/work-items?type=feature`)).data.items.length, 3)
 
     // === 场景 3：隐藏子代理（spawn_subagent）后台执行并汇报状态卡，不产生新侧栏会话且禁止嵌套 ===
     const subagentToolNamesSeen: string[][] = []
@@ -286,12 +286,11 @@ test(
 
     faux.setResponses([fauxAssistantMessage('收到新 Bug 事件，已初步分类并同步给负责人。')])
     const createdBug = await post(
-      `/projects/${projectId}/bugs`,
+      `/projects/${projectId}/work-items`,
       {
+        type: 'bug',
         title: '支付回调超时',
-        phenomenon: '偶发 504',
-        expectedBehavior: '2 秒内返回',
-        reproductionUnknown: true,
+        descriptionMarkdown: '现象：偶发 504\n预期：2 秒内返回',
       },
       devUser,
     )

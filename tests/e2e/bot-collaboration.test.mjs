@@ -140,7 +140,7 @@ test(
     assert.ok(rowsResult.items.some((r) => r.kind === 'approval_card' && r.body.status === 'approved'))
     assert.ok(rowsResult.items.some((r) => r.kind === 'assistant_message' && String(r.body.text).includes('需求创建')))
 
-    const reqs = checked(await request(`/api/v1/projects/${fixtureProject.id}/requirements`))
+    const reqs = checked(await request(`/api/v1/projects/${fixtureProject.id}/work-items?type=feature`))
     assert.equal(reqs.items.length, 1)
     assert.equal(reqs.items[0].title, 'E2E 审批建单需求')
 

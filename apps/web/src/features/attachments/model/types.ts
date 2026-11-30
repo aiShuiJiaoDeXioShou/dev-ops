@@ -1,7 +1,13 @@
 import type { ApiSuccessData } from '@dev-ops/api-client'
 
+/** 附件所属阶段：context 为背景/设计稿，verification 为验证证据。 */
+export type AttachmentStage = 'context' | 'verification'
+
+/** 附件类别：用于前端画廊与文件分类展示。 */
+export type AttachmentKind = 'screenshot' | 'video' | 'design' | 'report' | 'other'
+
 /** 业务详情中展示的附件摘要；结构与服务端详情契约一致。 */
-export type AttachmentSummary = ApiSuccessData<'/api/v1/requirements/{requirementId}', 'get'>['attachments'][number]
+export type AttachmentSummary = ApiSuccessData<'/api/v1/work-items/{workItemId}', 'get'>['attachments'][number]
 
 /** 上传成功返回的附件摘要；仅在上传响应中使用，不含下载地址。 */
 export type UploadedAttachment = ApiSuccessData<'/api/v1/projects/{projectId}/attachments', 'post'>['attachment']

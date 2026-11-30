@@ -1,0 +1,23 @@
+- dialog "新建事项":
+  - heading "新建事项" [level=2]
+  - paragraph: 快速记录需求、Bug 或杂项任务。
+  - text: 事项类型
+  - group "事项类型":
+    - button "需求" [pressed]
+    - button "Bug"
+    - button "杂项"
+  - text: 标题 （必填）
+  - textbox "标题 （必填）"
+  - text: 描述（支持 Markdown，可选）
+  - textbox "描述（支持 Markdown，可选）"
+  - text: 负责人（可选）
+  - button "负责人（可选）": 未指定
+  - text: 创建并直接开始 初始状态设为「进行中」，适合立即着手处理的改动
+  - switch "创建并直接开始 初始状态设为「进行中」，适合立即着手处理的改动"
+  - text: 背景与设计稿附件
+  - button "选择文件"
+  - button "选择文件"
+  - paragraph: 单个文件不超过 50 MB，一次最多 10 个；上传完成后才能保存。
+  - button "取消"
+  - button "创建事项"
+  - button "关闭"

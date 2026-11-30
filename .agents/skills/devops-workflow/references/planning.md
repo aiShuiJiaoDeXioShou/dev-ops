@@ -1,54 +1,36 @@
-# 规划说明
+# 清单与拆解说明
 
-## 待办
+统一事项使用轻量的扁平待办清单（`checklist`），替代过去的多阶段节点与甘特排期。只改一处文案或单个函数的简单事项无需拆分，直接实施和提交验证即可。
 
-`devops work task add` 只追加待办，适合大多数需求：
+## 何时使用清单
 
-```sh
-devops work task add "数据库迁移：project_member 增加角色" "成员接口校验角色" "成员页增加角色列"
-devops work task list
-devops work task done t1
-devops work task undo t1
-```
+满足任一条件时建议在事项中维护清单：
 
-- 事项没有规划节点时，命令创建 `develop`（开发）节点；已有节点时追加到第一个节点，用 `--node <节点ID>` 指定其他节点。
-- 待办编号按 `t1`、`t2` 顺序分配，删除或改名用下面的完整规划。
+- 改动跨两个及以上 `apps/*` 或 `packages/*`；
+- 涉及接口契约、数据库迁移、共享组件或核心交互；
+- 需要多次独立提交或阶段性交付；
+- 用户明确要求先列步骤清单。
 
-## 完整规划
+## 维护清单
 
-需要多个阶段、排期或调整已有待办时，读出规划，修改后整体写回：
+读取当前事项的 `data.checklist`，修改后通过 `--checklist-file` 写回（最多 50 项）：
 
 ```sh
-devops requirement get <需求ID> --json > requirement.json   # data.plan 是当前规划
-devops requirement update <需求ID> --plan-file plan.json
+devops item get <事项ID> --json > item.json
+devops item update <事项ID> --checklist-file checklist.json
 ```
 
-`plan.json` 是节点数组，最多 24 个节点，每个节点最多 30 个待办：
+`checklist.json` 是扁平对象数组，每项包含 `id`、`title`、`done`：
 
 ```json
 [
-  {
-    "id": "develop",
-    "title": "开发",
-    "startsOn": "2026-12-01",
-    "endsOn": "2026-12-03",
-    "tasks": [{ "id": "t1", "title": "成员接口校验角色", "startsOn": null, "endsOn": null, "done": false }]
-  },
-  { "id": "verify", "title": "验证", "startsOn": null, "endsOn": null, "tasks": [] }
+  { "id": "t1", "title": "数据库迁移：新增统一 work_item 表", "done": true },
+  { "id": "t2", "title": "后端 work-items 模块与 OpenAPI 契约", "done": true },
+  { "id": "t3", "title": "重生成 api-client 并更新 CLI", "done": false },
+  { "id": "t4", "title": "Web 统一事项页与首屏截图画廊", "done": false }
 ]
 ```
 
-- `id` 只能用小写字母、数字、`-`、`_`，同一事项内节点和待办的 `id` 都不能重复。
-- 日期为 `YYYY-MM-DD` 或 `null`，结束日期不能早于开始日期。
-- Bug 用 `devops bug update <BugID> --plan-file plan.json`。
-
-## 拆分示例
-
-需求“项目成员支持角色”涉及迁移、后端和前端，拆成：
-
-1. `数据库迁移：project_member 增加 role 字段`，对应一个 `feat(project)` 提交。
-2. `成员接口按角色校验写权限`，后端提交，含权限测试。
-3. `api-client 重新生成并更新 CLI 成员命令`，共享客户端提交。
-4. `成员页展示和修改角色`，前端提交，按 UI 验收要求上传截图。
-
-只改一处文案或一个函数的需求不拆分，直接实施和交付。
+- `id` 只能用小写字母、数字、`-`、`_`，同一事项内不能重复。
+- 标题写清楚可验证的交付结果，而不是“修改代码”。
+- 也可以在 Web 事项详情页中直接勾选、新增或删除清单项。

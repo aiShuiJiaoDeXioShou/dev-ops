@@ -7,8 +7,7 @@ import { loadConfig } from '../../src/platform/config/env.ts'
 import { migrateDatabase } from '../../src/platform/database/migrate.ts'
 import { team, teamMember } from '../../src/modules/identity/identity.tables.ts'
 import { project } from '../../src/modules/projects/projects.tables.ts'
-import { requirement } from '../../src/modules/requirements/requirements.tables.ts'
-import { bug } from '../../src/modules/bugs/bugs.tables.ts'
+import { workItem } from '../../src/modules/work-items/work-items.tables.ts'
 import { gitConnection } from '../../src/modules/integrations/integrations.tables.ts'
 import { gitRepository } from '../../src/modules/code/code.tables.ts'
 import { GitAdapterError, type GitAdapter, type GitObjectSnapshot } from '../../src/adapters/git/git.types.ts'
@@ -124,29 +123,30 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
     owner_user_id: adminUser.userId,
     created_by_user_id: adminUser.userId,
   })
-  const requirementId = randomUUID()
-  await app.db.insert(requirement).values({
-    id: requirementId,
-    team_id: teamId,
-    project_id: projectId,
-    number: 1,
-    title: '登录需求',
-    content_mode: 'markdown',
-    content_markdown: '正文',
-    created_by_user_id: adminUser.userId,
-  })
-  const bugId = randomUUID()
-  await app.db.insert(bug).values({
-    id: bugId,
-    team_id: teamId,
-    project_id: projectId,
-    number: 1,
-    title: '登录 Bug',
-    phenomenon: '失败',
-    expected_behavior: '成功',
-    reproduction: '步骤',
-    created_by_user_id: adminUser.userId,
-  })
+  const featureItemId = randomUUID()
+  const bugItemId = randomUUID()
+  await app.db.insert(workItem).values([
+    {
+      id: featureItemId,
+      team_id: teamId,
+      project_id: projectId,
+      number: 1,
+      type: 'feature',
+      title: '登录需求',
+      description_markdown: '正文',
+      created_by_user_id: adminUser.userId,
+    },
+    {
+      id: bugItemId,
+      team_id: teamId,
+      project_id: projectId,
+      number: 2,
+      type: 'bug',
+      title: '登录 Bug',
+      description_markdown: '失败',
+      created_by_user_id: adminUser.userId,
+    },
+  ])
   await app.db.insert(gitConnection).values({
     id: connectionId,
     team_id: teamId,
@@ -198,7 +198,7 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
   const created = await app.inject({
     method: 'POST',
     url: `/api/v1/projects/${projectId}/code-references`,
-    payload: { targetType: 'requirement', targetId: requirementId, repositoryId, objectType: 'issue', remoteId: '12' },
+    payload: { targetType: 'work_item', targetId: featureItemId, repositoryId, objectType: 'issue', remoteId: '12' },
     headers: { cookie: adminUser.cookie },
   })
   assert.equal(created.statusCode, 200, created.body)
@@ -209,7 +209,7 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
   const duplicate = await app.inject({
     method: 'POST',
     url: `/api/v1/projects/${projectId}/code-references`,
-    payload: { targetType: 'requirement', targetId: requirementId, repositoryId, objectType: 'issue', remoteId: '12' },
+    payload: { targetType: 'work_item', targetId: featureItemId, repositoryId, objectType: 'issue', remoteId: '12' },
     headers: { cookie: adminUser.cookie },
   })
   assert.equal(duplicate.json().code, 'DUPLICATE_RELATION')
@@ -217,20 +217,20 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
   const bugReference = await app.inject({
     method: 'POST',
     url: `/api/v1/projects/${projectId}/code-references`,
-    payload: { targetType: 'bug', targetId: bugId, repositoryId, objectType: 'commit', remoteId: 'abcdef1' },
+    payload: { targetType: 'work_item', targetId: bugItemId, repositoryId, objectType: 'commit', remoteId: 'abcdef1' },
     headers: { cookie: adminUser.cookie },
   })
   assert.equal(bugReference.json().success, true)
-  const requirementDetail = await app.inject({
+  const featureDetail = await app.inject({
     method: 'GET',
-    url: `/api/v1/requirements/${requirementId}`,
+    url: `/api/v1/work-items/${featureItemId}`,
     headers: { cookie: viewerUser.cookie },
   })
-  assert.equal(requirementDetail.json().data.linkedCodeReferences.length, 1)
-  assert.equal(requirementDetail.json().data.linkedCodeReferences[0].remoteId, '12')
+  assert.equal(featureDetail.json().data.linkedCodeReferences.length, 1)
+  assert.equal(featureDetail.json().data.linkedCodeReferences[0].remoteId, '12')
   const bugDetail = await app.inject({
     method: 'GET',
-    url: `/api/v1/bugs/${bugId}`,
+    url: `/api/v1/work-items/${bugItemId}`,
     headers: { cookie: viewerUser.cookie },
   })
   assert.equal(bugDetail.json().data.linkedCodeReferences.length, 1)
@@ -261,8 +261,8 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
   assert.equal(failed.json().data.title, null)
 
   const replacement = {
-    targetType: 'requirement',
-    targetId: requirementId,
+    targetType: 'work_item',
+    targetId: featureItemId,
     repositoryId,
     objectType: 'issue',
     remoteId: '13',
@@ -277,7 +277,7 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
   })
   assert.equal(failedReplace.json().code, 'PRECONDITION_FAILED')
   const retained = await app.inject({
-    url: `/api/v1/requirements/${requirementId}`,
+    url: `/api/v1/work-items/${featureItemId}`,
     headers: { cookie: viewerUser.cookie },
   })
   assert.equal(retained.json().data.linkedCodeReferences[0].id, referenceId)
@@ -292,7 +292,7 @@ test('项目仓库关联、代码引用添加/编辑/刷新/移除、权限与�
   assert.equal(replaced.json().success, true, replaced.body)
   assert.equal(replaced.json().data.remoteId, '13')
   const replacedDetail = await app.inject({
-    url: `/api/v1/requirements/${requirementId}`,
+    url: `/api/v1/work-items/${featureItemId}`,
     headers: { cookie: viewerUser.cookie },
   })
   assert.deepEqual(

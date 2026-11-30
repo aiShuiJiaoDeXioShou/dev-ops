@@ -95,20 +95,20 @@ test('项目晴雨表：事项活动、项目摘要、筛选、来源未知与�
     headers: { cookie: adminUser.cookie },
   })
   const projectId = created.json().data.id as string
-  const requirement = await app.inject({
+  const featureItem = await app.inject({
     method: 'POST',
-    url: `/api/v1/projects/${projectId}/requirements`,
-    payload: { title: '需求一', contentMode: 'markdown', contentMarkdown: '正文' },
+    url: `/api/v1/projects/${projectId}/work-items`,
+    payload: { type: 'feature', title: '需求一', descriptionMarkdown: '正文' },
     headers: { cookie: adminUser.cookie },
   })
-  assert.equal(requirement.json().success, true, requirement.body)
-  const bug = await app.inject({
+  assert.equal(featureItem.json().success, true, featureItem.body)
+  const bugItem = await app.inject({
     method: 'POST',
-    url: `/api/v1/projects/${projectId}/bugs`,
-    payload: { title: 'Bug 一', phenomenon: '现象', expectedBehavior: '预期', reproduction: '步骤' },
+    url: `/api/v1/projects/${projectId}/work-items`,
+    payload: { type: 'bug', title: 'Bug 一', descriptionMarkdown: '现象' },
     headers: { cookie: adminUser.cookie },
   })
-  assert.equal(bug.json().success, true, bug.body)
+  assert.equal(bugItem.json().success, true, bugItem.body)
   const today = new Date().toISOString().slice(0, 10)
   const from = new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10)
   const activity = await app.inject({

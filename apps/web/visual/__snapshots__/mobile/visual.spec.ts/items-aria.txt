@@ -1,0 +1,44 @@
+- main:
+  - button "打开导航"
+  - button "项目"
+  - text: / 事项 dev-ops 平台 进行中
+  - button "项目设置"
+  - tablist "项目功能":
+    - tab "事项" [selected]
+    - tab "代码"
+    - tab "PR"
+    - tab "流水线"
+    - tab "产物与版本"
+    - tab "环境变量"
+  - group "事项类型筛选":
+    - button "全部 (3)" [pressed]
+    - button "需求 (1)"
+    - button "Bug (1)"
+    - button "杂项 (1)"
+  - combobox "事项状态":
+    - option "全部状态" [selected]
+    - option "待办"
+    - option "进行中"
+    - option "待验收"
+    - option "已完成"
+    - option "已取消"
+  - button "待验收 1"
+  - textbox "搜索事项"
+  - button "新建事项"
+  - table:
+    - rowgroup:
+      - row "事项":
+        - cell "事项"
+    - rowgroup:
+      - row "#1 统一事项工作台与首屏截图画廊 待验收":
+        - cell "#1 统一事项工作台与首屏截图画廊 待验收":
+          - button "#1 统一事项工作台与首屏截图画廊"
+          - text: 待验收
+      - row "#2 窄屏切换筛选条件后滚动位置偏移 进行中":
+        - cell "#2 窄屏切换筛选条件后滚动位置偏移 进行中":
+          - button "#2 窄屏切换筛选条件后滚动位置偏移"
+          - text: 进行中
+      - row "#3 清理旧需求与 Bug 冗余迁移脚本 已完成":
+        - cell "#3 清理旧需求与 Bug 冗余迁移脚本 已完成":
+          - button "#3 清理旧需求与 Bug 冗余迁移脚本"
+          - text: 已完成

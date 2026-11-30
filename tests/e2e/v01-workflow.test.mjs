@@ -39,7 +39,7 @@ function tokenFromMail(text) {
   return decodeURIComponent(match[1])
 }
 
-test('真实 HTTP：邀请 → 项目 → 需求 → 提测 → Bug 回归 → 测试通过', { timeout: 120_000 }, async (t) => {
+test('真实 HTTP：邀请 → 项目 → 统一事项 → 提交验证与截图 → 打回重提 → 验收通过', { timeout: 120_000 }, async (t) => {
   const env = { ...(await readEnvFile('apps/server/.env.database')), ...(await readEnvFile('apps/server/.env')) }
   const runtimeValue = process.env.DATABASE_URL ?? env.DATABASE_URL
   const migrationValue = process.env.MIGRATION_DATABASE_URL ?? env.MIGRATION_DATABASE_URL
@@ -176,7 +176,6 @@ test('真实 HTTP：邀请 → 项目 → 需求 → 提测 → Bug 回归 → �
     headers: { origin: config.APP_ORIGIN },
   })
   assert.equal(acceptedDev.body.success, true, JSON.stringify(acceptedDev.body))
-  const adminUser = acceptedAdmin.body.data
   const devUser = acceptedDev.body.data
   cookieJar = savedAdminCookie
   const adminTeams = await request('/api/v1/me/teams')
@@ -191,20 +190,20 @@ test('真实 HTTP：邀请 → 项目 → 需求 → 提测 → Bug 回归 → �
   assert.equal(createdProject.body.success, true, JSON.stringify(createdProject.body))
   const projectId = createdProject.body.data.id
 
-  const createdRequirement = await request(`/api/v1/projects/${projectId}/requirements`, {
+  const createdItem = await request(`/api/v1/projects/${projectId}/work-items`, {
     method: 'POST',
     body: {
+      type: 'feature',
       title: 'E2E 登录',
-      contentMode: 'markdown',
-      contentMarkdown: '正文',
-      devOwnerUserId: devUser.userId,
-      testOwnerUserId: adminUser.userId,
+      descriptionMarkdown: '正文',
+      assigneeUserId: devUser.userId,
     },
   })
-  assert.equal(createdRequirement.body.success, true, JSON.stringify(createdRequirement.body))
-  const requirement = createdRequirement.body.data
+  assert.equal(createdItem.body.success, true, JSON.stringify(createdItem.body))
+  const workItem = createdItem.body.data
+  assert.equal(workItem.number, 1)
 
-  // 切到开发者执行开始开发与提测。
+  // 切到开发者通过 CLI 上传附件、维护清单并提交验证。
   cookieJar = acceptedDev.body.cookie ?? ''
   const devSignIn = await request('/api/v1/auth/sign-in/email', {
     method: 'POST',
@@ -212,13 +211,12 @@ test('真实 HTTP：邀请 → 项目 → 需求 → 提测 → Bug 回归 → �
     headers: { origin: config.APP_ORIGIN },
   })
   assert.equal(devSignIn.status, 200)
-  const devCookie = cookieJar
-  void devCookie
   const issued = await request('/api/v1/me/tokens', { method: 'POST', body: { name: '事项 CLI 验收' } })
   assert.equal(issued.body.success, true)
   const cli = { server: address, team: teamId, token: issued.body.data.token }
-  const source = join(localFiles, 'evidence.txt')
-  await writeFile(source, '登录验收附件')
+
+  const source = join(localFiles, 'evidence.png')
+  await writeFile(source, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
   const { attachment } = await runDevops(cli, [
     'attachment',
     'upload',
@@ -226,92 +224,86 @@ test('真实 HTTP：邀请 → 项目 → 需求 → 提测 → Bug 回归 → �
     '--file',
     source,
     '--content-type',
-    'text/plain',
+    'image/png',
+    '--stage',
+    'verification',
+    '--kind',
+    'screenshot',
   ])
-  const plan = [{ id: 'development', title: '开发', startsOn: '2026-11-20', endsOn: null, tasks: [] }]
-  const planFile = join(localFiles, 'plan.json')
-  await writeFile(planFile, JSON.stringify(plan))
-  const edited = await runDevops(cli, ['requirement', 'update', requirement.id, '--plan-file', planFile])
-  assert.deepEqual(edited.plan, plan)
-  const attached = await runDevops(cli, ['requirement', 'update', requirement.id, '--attachment', attachment.id])
-  assert.equal(attached.attachments[0].id, attachment.id)
-  const download = join(localFiles, 'download.txt')
+  assert.equal(attachment.stage, 'verification')
+  assert.equal(attachment.kind, 'screenshot')
+
+  const checklist = [{ id: 't1', title: '完成登录接口', done: true }]
+  const checklistFile = join(localFiles, 'checklist.json')
+  await writeFile(checklistFile, JSON.stringify(checklist))
+  const edited = await runDevops(cli, ['item', 'update', workItem.id, '--checklist-file', checklistFile])
+  assert.deepEqual(edited.checklist, checklist)
+
+  const download = join(localFiles, 'download.png')
   await runDevops(cli, ['attachment', 'download', attachment.id, '--output', download])
-  assert.equal(await readFile(download, 'utf8'), '登录验收附件')
-  const started = await request(`/api/v1/requirements/${requirement.id}/start-development`, {
-    method: 'POST',
-    body: { version: attached.version },
-  })
-  assert.equal(started.body.success, true, JSON.stringify(started.body))
+  assert.equal((await readFile(download)).length, 8)
+
+  const started = await runDevops(cli, ['item', 'start', workItem.id])
+  assert.equal(started.status, 'in_progress')
+
   const submitted = await runDevops(cli, [
-    'requirement',
-    'submit-test',
-    requirement.id,
-    '--test-owner',
-    adminUser.userId,
-    '--test-owner',
-    devUser.userId,
-    '--scope-note',
-    '登录范围',
-    '--self-test-result',
-    'passed',
+    'item',
+    'submit',
+    workItem.id,
+    '--summary',
+    '登录页完成并已自测',
+    '--check',
+    'pnpm check:passed',
+    '--attachment',
+    attachment.id,
   ])
-  const submittedRequirement = submitted.requirement
-  assert.deepEqual(
-    submittedRequirement.testOwners.map(({ userId }) => userId),
-    [adminUser.userId, devUser.userId],
-  )
+  assert.equal(submitted.item.status, 'in_review')
+  assert.equal(submitted.verification.round, 1)
+  assert.equal(submitted.verification.attachments[0].id, attachment.id)
 
+  // 创建关联 Bug 事项并与主需求双向关联。
   cookieJar = savedAdminCookie
-  const startTest = await request(`/api/v1/requirements/${requirement.id}/start-test`, {
-    method: 'POST',
-    body: { version: submittedRequirement.version },
-  })
-  assert.equal(startTest.body.success, true, JSON.stringify(startTest.body))
-
-  const createdBug = await request(`/api/v1/projects/${projectId}/bugs`, {
+  const createdBug = await request(`/api/v1/projects/${projectId}/work-items`, {
     method: 'POST',
     body: {
+      type: 'bug',
       title: 'E2E 登录闪退',
-      phenomenon: '闪退',
-      expectedBehavior: '成功',
-      reproduction: '步骤',
-      fixOwnerUserId: devUser.userId,
-      requirementIds: [requirement.id],
+      descriptionMarkdown: '## 现象\n闪退',
+      status: 'in_progress',
+      assigneeUserId: devUser.userId,
+      linkedItemIds: [workItem.id],
     },
   })
   assert.equal(createdBug.body.success, true, JSON.stringify(createdBug.body))
   const bug = createdBug.body.data
-  cookieJar = ''
-  const devSignInAgain = await request('/api/v1/auth/sign-in/email', {
-    method: 'POST',
-    body: { email: devEmail, password: 'dev-password-123' },
-    headers: { origin: config.APP_ORIGIN },
-  })
-  assert.equal(devSignInAgain.status, 200)
-  const fixStarted = await request(`/api/v1/bugs/${bug.id}/start-fix`, {
-    method: 'POST',
-    body: { version: bug.version },
-  })
-  const regressionSubmitted = await request(`/api/v1/bugs/${bug.id}/submit-regression`, {
-    method: 'POST',
-    body: { version: fixStarted.body.data.version, fixSummary: '修复闪退', verifierUserId: adminUser.userId },
-  })
-  assert.equal(regressionSubmitted.body.success, true, JSON.stringify(regressionSubmitted.body))
-  cookieJar = savedAdminCookie
-  const regressionPassed = await request(`/api/v1/bugs/${bug.id}/record-regression`, {
-    method: 'POST',
-    body: { version: regressionSubmitted.body.data.bug.version, result: 'passed', note: '回归通过' },
-  })
-  assert.equal(regressionPassed.body.data.status, 'resolved', JSON.stringify(regressionPassed.body))
+  assert.equal(bug.number, 2)
+  assert.equal(bug.status, 'in_progress')
+  assert.equal(bug.linkedItems[0].id, workItem.id)
 
-  const eligibility = await request(`/api/v1/requirements/${requirement.id}/test-pass-eligibility`)
-  assert.equal(eligibility.body.data.eligible, true)
-  const tested = await request(`/api/v1/requirements/${requirement.id}/pass-test`, {
+  // 管理员打回一次，开发者再次提交后管理员一键验收通过。
+  const rejected = await request(`/api/v1/work-items/${workItem.id}/review`, {
     method: 'POST',
-    body: { version: startTest.body.data.version, conclusion: '测试通过' },
+    body: { version: submitted.item.version, decision: 'reject', note: '请补充移动端截图' },
   })
-  assert.equal(tested.body.data.status, 'passed', JSON.stringify(tested.body))
+  assert.equal(rejected.body.data.status, 'in_progress', JSON.stringify(rejected.body))
+
+  const resubmitted = await runDevops(cli, [
+    'item',
+    'submit',
+    workItem.id,
+    '--summary',
+    '已补充移动端截图',
+    '--check',
+    '移动端核对:passed',
+  ])
+  assert.equal(resubmitted.verification.round, 2)
+  assert.equal(resubmitted.item.status, 'in_review')
+
+  const approved = await request(`/api/v1/work-items/${workItem.id}/review`, {
+    method: 'POST',
+    body: { version: resubmitted.item.version, decision: 'approve', note: '验收通过' },
+  })
+  assert.equal(approved.body.data.status, 'done', JSON.stringify(approved.body))
 
   const ready = await request('/api/v1/ready')
   assert.equal(ready.body.success, true)

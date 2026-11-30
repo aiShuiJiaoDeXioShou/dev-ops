@@ -6,7 +6,7 @@ import type { CliContext } from '../lib/context.ts'
 import { confirmDangerous } from '../lib/confirm.ts'
 import { CliError } from '../lib/errors.ts'
 
-const CODE_REFERENCE_TARGET_TYPES = ['requirement', 'bug'] as const
+const CODE_REFERENCE_TARGET_TYPES = ['work_item'] as const
 const CODE_REFERENCE_OBJECT_TYPES = ['commit', 'issue', 'change_request'] as const
 
 type CodeReferenceTargetType = (typeof CODE_REFERENCE_TARGET_TYPES)[number]
@@ -317,14 +317,14 @@ export function registerCodeCommands(program: Command, context: CliContext): voi
       printBusinessResult(context, business.globals, result)
     })
 
-  const codeReference = getOrCreateGroup(project, 'code-reference', '管理需求/Bug 的代码关联')
+  const codeReference = getOrCreateGroup(project, 'code-reference', '管理事项的代码关联')
 
   codeReference
     .command('add')
     .argument('<projectId>', '项目标识')
     .requiredOption('--repository <repositoryId>', '项目关联仓库标识')
-    .requiredOption('--target-type <type>', '关联目标类型：requirement 或 bug')
-    .requiredOption('--target-id <id>', '关联目标（需求或 Bug）标识')
+    .option('--target-type <type>', '关联目标类型：work_item', 'work_item')
+    .requiredOption('--target-id <id>', '关联目标事项标识')
     .requiredOption('--object-type <type>', '来源对象类型：commit、issue 或 change_request')
     .requiredOption('--remote-id <id>', '来源对象的远端标识')
     .description('添加 Commit/Issue/PR 代码关联；服务端会核对来源对象')

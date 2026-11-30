@@ -8,8 +8,7 @@
     "流水线"
   ],
   "tabs": [
-    "需求",
-    "Bug",
+    "事项",
     "代码",
     "PR",
     "流水线",
@@ -19,7 +18,7 @@
   "rows": 0,
   "statusTexts": [],
   "documentOverflow": false,
-  "interactiveCount": 32,
+  "interactiveCount": 31,
   "nonPointerControls": [],
   "smallTargets": [
     "项目",

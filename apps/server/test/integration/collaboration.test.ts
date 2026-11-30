@@ -83,7 +83,7 @@ test('评论与活动在同一事务执行器中追加、分页并拒绝非法�
     const comment = await addComment(tx, {
       teamId,
       projectId,
-      entityType: 'requirement',
+      entityType: 'work_item',
       entityId,
       authorUserId: actorUserId,
       bodyMarkdown: '**第一条**评论',
@@ -91,36 +91,36 @@ test('评论与活动在同一事务执行器中追加、分页并拒绝非法�
     const activity = await appendActivity(tx, {
       teamId,
       projectId,
-      entityType: 'requirement',
+      entityType: 'work_item',
       entityId,
-      action: 'status_changed',
+      action: 'work_item_started',
       actorUserId,
-      changes: { status: ['pending', 'in_development'] },
-      reason: '开始开发',
+      changes: { status: ['todo', 'in_progress'] },
+      reason: '开始处理',
     })
     return { comment, activity }
   })
   assert.equal(first.comment.bodyMarkdown, '**第一条**评论')
-  assert.equal(first.activity.action, 'status_changed')
+  assert.equal(first.activity.action, 'work_item_started')
 
   await addComment(database.db, {
     teamId,
     projectId,
-    entityType: 'requirement',
+    entityType: 'work_item',
     entityId,
     authorUserId: actorUserId,
     bodyMarkdown: '第二条',
   })
 
-  const comments = await listComments(database.db, 'requirement', entityId, 1, 20)
+  const comments = await listComments(database.db, 'work_item', entityId, 1, 20)
   assert.equal(comments.total, 2)
   assert.deepEqual(
     comments.items.map((item) => item.bodyMarkdown),
     ['**第一条**评论', '第二条'],
   )
-  const activities = await listActivities(database.db, 'requirement', entityId, 1, 20)
+  const activities = await listActivities(database.db, 'work_item', entityId, 1, 20)
   assert.equal(activities.total, 1)
-  assert.deepEqual(activities.items[0]?.changes, { status: ['pending', 'in_development'] })
+  assert.deepEqual(activities.items[0]?.changes, { status: ['todo', 'in_progress'] })
 
   await assert.rejects(
     addComment(database.db, { teamId, entityType: 'unknown', entityId, authorUserId: actorUserId, bodyMarkdown: 'x' }),

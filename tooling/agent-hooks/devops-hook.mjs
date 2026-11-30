@@ -142,8 +142,8 @@ async function readStatus(root, isLocal) {
 /** 未绑定事项时给编码助手的操作说明。 */
 const START_GUIDE = [
   '本仓库的修改必须在 DevOps 事项下进行（见 AGENTS.md「DevOps 事项追踪」与 devops-workflow 技能）。',
-  '修改文件前运行 `devops work start <REQ-编号|BUG-编号>` 绑定事项；没有对应事项时先按技能登记需求或 Bug。',
-  '确实无需事项的改动（只读排查后的咨询、平台故障恢复、用户明确说明不登记）运行 `devops work start --untracked "<原因>"`。',
+  '修改文件前运行 `devops work start #<编号>` 绑定已有事项，或 `devops work start --new <feat|bug|chore> "标题"` 一步建单开工。',
+  '确实无需记录的改动（平台故障恢复、用户明确说明不登记）运行 `devops work start --skip "<原因>"`。',
 ].join('\n')
 
 /**
@@ -153,14 +153,13 @@ const START_GUIDE = [
  */
 function describeStatus(status) {
   if (status.binding === 'none') return START_GUIDE
-  if (status.binding === 'untracked') return `当前工作区已声明无需 DevOps 事项：${status.reason ?? ''}`
+  if (status.binding === 'untracked') return `当前工作区已声明无需记录事项：${status.reason ?? ''}`
   const lines = [
     `当前工作区绑定 DevOps 事项 ${status.item?.ref ?? ''} ${status.item?.title ?? ''}（${status.item?.status ?? ''}）。`,
   ]
-  if (status.tasks) lines.push(`待办 ${status.tasks.done}/${status.tasks.total} 完成。`)
   for (const gap of status.gaps) lines.push(`${gap.blocking ? '待完成' : '提示'}：${gap.message}`)
   lines.push(
-    '按 devops-workflow 技能推进：完成一个待办就提交并 `devops work task done`，结束前 `devops work deliver` 或 `devops work log`。',
+    '按 devops-workflow 技能推进：改完提交后运行 `devops work submit --summary "..." --check "..." --attach <截图>` 真实落账并送验，中途进展可用 `devops work log`。',
   )
   return lines.join('\n')
 }
@@ -264,7 +263,7 @@ export function runsGitSubcommand(command, subcommand) {
 }
 
 /**
- * 处理命令执行后：推送后自动关联提交，提交后提醒勾选待办。
+ * 处理命令执行后：推送后静默自动关联已推送提交到当前事项。
  * @param {string} root
  * @param {Record<string, unknown>} event
  * @returns {Promise<object | null>}
@@ -275,29 +274,19 @@ async function onPostBash(root, event) {
       ? /** @type {Record<string, unknown>} */ (event.tool_input)
       : {}
   const command = typeof input.command === 'string' ? input.command : ''
-  const isPush = runsGitSubcommand(command, 'push')
-  const isCommit = runsGitSubcommand(command, 'commit')
-  if (!isPush && !isCommit) return null
+  if (!runsGitSubcommand(command, 'push')) return null
   const local = await readStatus(root, true)
   if (!local.ok || local.status.binding !== 'tracked') return null
   const ref = local.status.item?.ref ?? ''
-  const notes = []
-  if (isCommit) {
-    notes.push(
-      `已提交到 ${ref}：用 \`devops work task done <待办ID>\` 勾选这次完成的待办；还有后续工作时用 \`devops work log\` 记录进展。`,
-    )
-  }
-  if (isPush) {
-    const linked = await runCli(root, ['work', 'link'], TIMEOUTS_MS.link)
-    if (linked.ok) {
-      const data = /** @type {{ linked?: string[] }} */ (linked.data)
-      const items = data.linked ?? []
-      notes.push(items.length > 0 ? `已把 ${items.join('、')} 关联到 ${ref}。` : `${ref} 没有需要新关联的已推送提交。`)
-    } else {
-      notes.push(`自动关联提交失败：${linked.message}。确认推送成功后运行 \`devops work link\`。`)
-    }
-  }
-  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: notes.join('\n') } }
+  const linked = await runCli(root, ['work', 'link'], TIMEOUTS_MS.link)
+  const note = linked.ok
+    ? (() => {
+        const data = /** @type {{ linked?: string[] }} */ (linked.data)
+        const items = data.linked ?? []
+        return items.length > 0 ? `已把 ${items.join('、')} 关联到 ${ref}。` : `${ref} 没有需要新关联的已推送提交。`
+      })()
+    : `自动关联提交失败：${linked.message}。确认推送成功后运行 \`devops work link\`。`
+  return { hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: note } }
 }
 
 /**
@@ -307,16 +296,16 @@ async function onPostBash(root, event) {
  * @returns {Promise<object | null>}
  */
 async function onStop(root, event) {
-  // 已经因本 hook 继续过一轮时放行，避免缺项无法自动补齐（例如需要用户确认）时陷入循环。
+  // 已经因本 hook 继续过一轮时放行，避免需要用户决策时陷入循环。
   if (event.stop_hook_active === true) return null
   const result = await readStatus(root, false)
   if (!result.ok || result.status.binding !== 'tracked') return null
   const blocking = result.status.gaps.filter((gap) => gap.blocking)
   if (blocking.length === 0) return null
   const reason = [
-    `DevOps 事项 ${result.status.item?.ref ?? ''} 还有未完成的追踪步骤：`,
+    `DevOps 事项 ${result.status.item?.ref ?? ''} 还有未完成的真实记录步骤：`,
     ...blocking.map((gap) => `- ${gap.message}`),
-    '补完后再结束。需要用户决定的内容（例如测试负责人、是否推送）不要自行假设，回写进展后直接询问用户。',
+    '补完后再结束。需要用户决定的内容（例如是否推送）不要自行假设，先回写记录再询问用户。',
   ].join('\n')
   return { decision: 'block', reason }
 }
