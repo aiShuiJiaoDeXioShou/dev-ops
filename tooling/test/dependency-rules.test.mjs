@@ -64,33 +64,22 @@ test('真实依赖扫描允许 Web 与后端模块直接导入，并拒绝越界
       },
     ],
     [
-      'Bot 执行入口和适配模块可导入库',
+      'Bot 运行时和执行入口可导入 pi',
       null,
       {
-        'apps/server/src/modules/bots/runtime/index.ts':
-          "export { value } from '../../../../../../packages/devops-bot/src/index.js'",
-        'apps/server/src/entrypoints/bot-worker.ts':
-          "export { value } from '../../../../packages/devops-bot/src/index.js'",
-        'packages/devops-bot/src/index.ts': 'export const value = 1',
+        'apps/server/src/modules/bots/runtime/index.ts': "export { streamSimple } from '@earendil-works/pi-ai'",
+        'apps/server/src/entrypoints/bot-worker.ts': "export { streamSimple } from '@earendil-works/pi-ai'",
+        'node_modules/@earendil-works/pi-ai/package.json': '{"name":"@earendil-works/pi-ai","main":"index.js"}',
+        'node_modules/@earendil-works/pi-ai/index.js': 'export const streamSimple = 1',
       },
     ],
     [
-      '禁止业务模块直接导入 Bot 库',
-      'only-bot-runtime-consumes-devops-bot',
+      '禁止非 Bot 运行时模块直接导入 pi',
+      'only-bot-runtime-consumes-pi',
       {
-        'apps/server/src/modules/projects/bot.ts':
-          "export { value } from '../../../../../packages/devops-bot/src/index.js'",
-        'packages/devops-bot/src/index.ts': 'export const value = 1',
-      },
-    ],
-    [
-      '禁止 Bot 执行适配器绕过库直接导入 pi',
-      'only-devops-bot-consumes-pi',
-      {
-        'apps/server/src/modules/bots/runtime/index.ts': "export { Agent } from '@earendil-works/pi-agent-core'",
-        'node_modules/@earendil-works/pi-agent-core/package.json':
-          '{"name":"@earendil-works/pi-agent-core","main":"index.js"}',
-        'node_modules/@earendil-works/pi-agent-core/index.js': 'export const Agent = 1',
+        'apps/server/src/modules/projects/bot.ts': "export { streamSimple } from '@earendil-works/pi-ai'",
+        'node_modules/@earendil-works/pi-ai/package.json': '{"name":"@earendil-works/pi-ai","main":"index.js"}',
+        'node_modules/@earendil-works/pi-ai/index.js': 'export const streamSimple = 1',
       },
     ],
     [

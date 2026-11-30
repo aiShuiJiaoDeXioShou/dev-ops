@@ -104,7 +104,7 @@
 2. 业务函数通过参数接收依赖，避免直接依赖 Fastify 的 request/reply。跨模块写入优先通过对方提供的用例函数，避免绕过模块约定直接修改其他模块内部状态。
 3. 请求和响应使用 TypeBox schema，类型尽量从 schema 推导，避免重复维护相同结构。外部输入必须在入口校验，数据库查询结果不能未经筛选直接作为接口响应。
 4. 对外业务 HTTP 接口只使用 GET 与 POST：GET 用于读取且不得产生副作用；POST 用于创建、修改、删除、状态流转、关联调整和批量动作。禁止为业务路由定义 PUT、PATCH、DELETE 等非 GET/POST 方法，不得使用 `X-HTTP-Method-Override` 等方法覆盖；写操作通过明确动作子路径表达，例如 `/requirements/:id/submit-test`、`/resources/:id/remove`。
-5. 平台自研接口（包括 `/api/v1/health`、`/api/v1/ready`）统一返回 HTTP 200 与统一响应信封：成功为 `{ success: true, code: "OK", message, requestId, data? }`，业务失败为 `{ success: false, code: <业务错误码>, message, requestId, data? }`。不使用 201、202、204 等其他成功码；禁止用 4xx/5xx 表达可预期的业务失败。第三方认证协议端点（Better Auth）按其协议原样返回；流水线产物下载（`GET /api/v1/pipeline-artifacts/:artifactId/download`）作为登记的文件传输显式例外，成功返回二进制流并带 `X-Content-SHA256`，失败仍返回 HTTP 200 + 统一信封。以上例外在接口文档与 OpenAPI 中列明。
+5. 平台自研接口（包括 `/api/v1/health`、`/api/v1/ready`）统一返回 HTTP 200 与统一响应信封：成功为 `{ success: true, code: "OK", message, requestId, data? }`，业务失败为 `{ success: false, code: <业务错误码>, message, requestId, data? }`。不使用 201、202、204 等其他成功码；禁止用 4xx/5xx 表达可预期的业务失败。第三方认证协议端点（Better Auth）按其协议原样返回；流水线产物下载（`GET /api/v1/pipeline-artifacts/:artifactId/download`）与附件下载作为登记的文件传输显式例外，成功返回二进制流并带 `X-Content-SHA256`，失败仍返回 HTTP 200 + 统一信封；Bot 实时事件流（`GET /api/v1/teams/:teamId/bot-stream`）作为登记的 SSE 显式例外，鉴权通过后返回 `text/event-stream`，鉴权失败仍返回 HTTP 200 + 统一信封。以上例外在接口文档与 OpenAPI 中列明。
 6. 业务错误码在后端集中定义并登记到 OpenAPI 与接口说明，使用稳定的大写下划线命名，同一语义全项目复用同一码。Web 和 CLI 按响应信封的 `success` 与 `code` 判断成败，不得只依赖 HTTP 状态码。新增或修改接口同步维护 `/api/v1` 路由前缀下的 OpenAPI 契约与接口文档。
 7. 配置集中加载和校验，新增环境变量同步更新 `.env.example` 与说明。禁止在业务代码中散落读取环境变量或硬编码部署地址、凭据。
 8. 日志记录排障所需的业务标识和请求上下文，敏感字段脱敏；不得向客户端暴露内部堆栈、SQL 或凭据。不要在多个调用层重复记录同一异常。
