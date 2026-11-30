@@ -12,8 +12,8 @@ import {
   attachmentPolicyResponseSchema,
   attachmentRemoveResponseSchema,
   attachmentUploadResponseSchema,
-  conversationAttachmentParamsSchema,
-  conversationMessageAttachmentParamsSchema,
+  chatAttachmentParamsSchema,
+  chatRowAttachmentParamsSchema,
   projectAttachmentParamsSchema,
 } from './attachments.schema.ts'
 import type { AttachmentDownload, AttachmentsService } from './attachments.service.ts'
@@ -109,17 +109,17 @@ export const attachmentRoutes: FastifyPluginAsyncTypebox<AttachmentRoutesOptions
     (request) => upload(request, request.params),
   )
   app.post(
-    '/bot-conversations/:conversationId/attachments',
+    '/bot-chats/:chatId/attachments',
     {
       ...uploadRouteOptions,
       schema: {
-        summary: '上传会话临时附件',
+        summary: '上传 Bot 会话临时附件',
         description: '以 application/octet-stream 上传会话临时附件，通过发送消息的 attachmentIds 绑定。',
-        params: conversationAttachmentParamsSchema,
+        params: chatAttachmentParamsSchema,
         response: { 200: attachmentUploadResponseSchema },
       },
     },
-    (request) => upload(request, request.params),
+    (request) => upload(request, { conversationId: request.params.chatId }),
   )
 
   app.get(
@@ -149,18 +149,18 @@ export const attachmentRoutes: FastifyPluginAsyncTypebox<AttachmentRoutesOptions
   )
 
   app.get(
-    '/bot-conversations/:conversationId/messages/:messageId/attachments/:attachmentId/download',
+    '/bot-chats/:chatId/rows/:rowId/attachments/:attachmentId/download',
     {
       schema: {
         summary: '下载会话消息附件',
-        params: conversationMessageAttachmentParamsSchema,
+        params: chatRowAttachmentParamsSchema,
         description:
           '会话附件下载使用文件传输例外：成功返回 application/octet-stream 流与 X-Content-SHA256，失败返回 HTTP 200 与统一 JSON 信封。',
       },
     },
     async (request, reply) => {
       const actor = await requireActor(request)
-      return sendDownload(reply, await options.service.openConversationDownload(actor, request.params))
+      return sendDownload(reply, await options.service.openChatRowDownload(actor, request.params))
     },
   )
 

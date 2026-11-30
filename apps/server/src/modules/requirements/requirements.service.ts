@@ -22,6 +22,7 @@ import { loadOwnerRefs } from '../identity/identity.display.ts'
 import { requireTeamMember, type SessionUser } from '../identity/identity.session.ts'
 import { validatePage } from '../../platform/http/pagination.ts'
 import { getProjectContext, lockProjectForWrite } from '../projects/projects.access.ts'
+import { emitBotPlatformEvent } from '../bots/bots.events.ts'
 import type { AttachmentBindingUseCases } from '../attachments/attachments.binding.ts'
 import {
   EDITABLE_REQUIREMENT_SCOPE_STATUSES,
@@ -697,6 +698,19 @@ export function createRequirementsService(deps: RequirementsServiceDeps) {
         note: scopeNote,
       })
       return { updated, submission, activityId: activity.id }
+    })
+    void emitBotPlatformEvent(db, {
+      teamId: project.teamId,
+      projectId: project.id,
+      eventType: 'requirement.submitted_for_test',
+      summary: `需求 REQ-${result.updated.number}「${result.updated.title}」已提测`,
+      payload: {
+        requirementId,
+        requirementNumber: result.updated.number,
+        title: result.updated.title,
+        submissionId: result.submission.id,
+        scopeNote,
+      },
     })
     return {
       requirement: await toDetail(result.updated),

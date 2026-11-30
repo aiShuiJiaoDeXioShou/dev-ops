@@ -1,28 +1,27 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, ilike, inArray, isNull, or, sql } from 'drizzle-orm'
 import type { Database } from '../../platform/database/client.ts'
 import { isUniqueViolation } from '../../platform/database/errors.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { ApiError } from '../../platform/http/errors.ts'
-import { botConversationMember } from '../collaboration/bot-conversations.tables.ts'
 import { insertActivity } from '../collaboration/collaboration.repository.ts'
 import { credential } from '../configuration/configuration.tables.ts'
 import { requireTeamMember, type SessionUser, type TeamRole } from '../identity/identity.session.ts'
 import { authUser, teamMember } from '../identity/identity.tables.ts'
 import { skill } from '../knowledge/knowledge.tables.ts'
-import { botTask } from '../tasks/bot-tasks.tables.ts'
+import { botChatMember, botRoutine } from './bots.chat.tables.ts'
 import { stopRunsForBot, type BotRunTransaction } from './bots.run-queue.repository.ts'
-import type {
-  BindBotModelInput,
-  BotAccessInput,
-  BotListFilters,
-  BotView,
-  CreateBotInput,
-  UpdateBotInput,
-} from './bots.schema.ts'
-import { bot, botModelCatalog, botModelConnection, botRun, botSkill } from './bots.tables.ts'
-import { redactChatContent } from './runtime/content.ts'
+import type { BindBotModelInput, BotListFilters, BotView, CreateBotInput, UpdateBotInput } from './bots.schema.ts'
+import {
+  bot,
+  botModelCatalog,
+  botModelConnection,
+  botRun,
+  botSkill,
+  DEFAULT_BOT_ENABLED_DOMAINS,
+} from './bots.tables.ts'
 import { botAvailability, toBotRunSummary, toBotView, type BotViewRecord } from './bots.view.ts'
+import { redactChatContent } from './runtime/content.ts'
 
 const PAGE_SIZE = 30
 const BOT_EDIT_ROLES: TeamRole[] = ['admin', 'developer']
@@ -134,14 +133,13 @@ function botReadQuery(db: BotRead, visibleTo?: string) {
       lastActiveAt: visibleTo
         ? sql<Date | null>`(
             select max(coalesce(${botRun.finished_at}, ${botRun.started_at})) from ${botRun}
-            join ${botConversationMember} on ${botConversationMember.conversation_id} = ${botRun.conversation_id}
-              and ${botConversationMember.team_id} = ${botRun.team_id}
-              and ${botConversationMember.member_kind} = 'user' and ${botConversationMember.member_id} = ${visibleTo}
-              and ${botConversationMember.removed_at} is null
+            join ${botChatMember} on ${botChatMember.chat_id} = ${botRun.chat_id}
+              and ${botChatMember.team_id} = ${botRun.team_id}
+              and ${botChatMember.member_kind} = 'user' and ${botChatMember.member_id} = ${visibleTo}
+              and ${botChatMember.removed_at} is null
             where ${botRun.bot_id} = ${bot.id} and ${botRun.team_id} = ${bot.team_id}
           )`.mapWith(botRun.updated_at)
         : sql<null>`null`,
-
       workerOnline: botWorkerOnline(),
     })
     .from(bot)
@@ -198,23 +196,25 @@ async function addActivity(tx: BotRunTransaction, row: BotRow, userId: string, a
       ownerUserId: row.owner_user_id,
       modelConnectionId: row.model_connection_id,
       modelId: row.model_id,
-      accessMode: row.access_mode,
+      thinkingLevel: row.thinking_level,
+      approvalMode: row.approval_mode,
+      enabledDomains: row.enabled_domains,
     },
   })
 }
 
 function throwMissingBot(): never {
-  throw new ApiError(ERROR_CODES.BOT_NOT_FOUND, 'Bot 不存在或不可见')
+  throw new ApiError(ERROR_CODES.BOT_NOT_FOUND, 'Bot 不存在或已删除')
 }
 
 /**
- * 锁定团队范围内可接受新运行的 Bot，保证入队与同时进行的停用互斥。
- * @param tx 将创建会话消息或任务的事务。
- * @param teamId 该会话的所属团队。
- * @param botId 候选执行者。
- * @param options 入队时允许有有效模型但执行进程暂时离线；分配执行者时仍要求在线。
- * @returns 团队范围内的 Bot 记录。
- * @throws Bot 不存在或不可运行时返回业务错误，并附可用性原因。
+ * 锁定团队范围内未删除且可接受新运行的 Bot，保证入队与同时进行的停用/删除互斥。
+ * @param tx 业务写事务。
+ * @param teamId 所属团队。
+ * @param botId 候选 Bot 标识。
+ * @param options 允许在执行进程暂离线时仍入队等待。
+ * @returns Bot 持久化记录。
+ * @throws Bot 不存在、已删除或不可运行时返回业务错误。
  */
 export async function requireRunnableBot(
   tx: BotRunTransaction,
@@ -225,10 +225,10 @@ export async function requireRunnableBot(
   const [locked] = await tx
     .select({ id: bot.id })
     .from(bot)
-    .where(and(eq(bot.id, botId), eq(bot.team_id, teamId)))
+    .where(and(eq(bot.id, botId), eq(bot.team_id, teamId), isNull(bot.deleted_at)))
     .for('update')
   if (!locked) throwMissingBot()
-  const [row] = await botReadQuery(tx).where(and(eq(bot.id, botId), eq(bot.team_id, teamId)))
+  const [row] = await botReadQuery(tx).where(and(eq(bot.id, botId), eq(bot.team_id, teamId), isNull(bot.deleted_at)))
   if (!row) throwMissingBot()
   const reason = botAvailability(row)
   if (reason !== 'available' && !(options?.allowOffline && reason === 'worker_offline')) {
@@ -238,26 +238,26 @@ export async function requireRunnableBot(
 }
 
 /**
- * 找出当前团队候选中可运行的 Bot，供会话技能候选校验。
- * @param db 当前数据库连接。
+ * 找出当前团队候选中未删除且可运行的 Bot，供会话技能与路由校验。
+ * @param db 数据库连接。
  * @param teamId 当前团队。
- * @param ids 已通过成员关系限定的 Bot 标识。
- * @returns 可运行标识列表。
+ * @param ids 候选 Bot 标识列表。
+ * @returns 可运行的 Bot 标识列表。
  */
 export async function runnableBotIds(db: BotRead, teamId: string, ids: string[]) {
   if (ids.length === 0) return []
-  const rows = await botReadQuery(db).where(and(eq(bot.team_id, teamId), inArray(bot.id, ids)))
+  const rows = await botReadQuery(db).where(and(eq(bot.team_id, teamId), inArray(bot.id, ids), isNull(bot.deleted_at)))
   return rows.filter((row) => botAvailability(row) === 'available').map(({ record }) => record.id)
 }
 
 /**
- * 创建团队 Bot 管理服务。
+ * 创建团队 Bot 管理服务（含软删除、业务域授权与审批策略配置）。
  * @param db 平台数据库连接。
  * @returns 带团队、角色和配置版本校验的读写用例。
  */
 export function createBotsService(db: Database) {
   async function requireVisible(actor: SessionUser, botId: string, roles?: TeamRole[]) {
-    const [row] = await botReadQuery(db, actor.id).where(eq(bot.id, botId))
+    const [row] = await botReadQuery(db, actor.id).where(and(eq(bot.id, botId), isNull(bot.deleted_at)))
     if (!row) throwMissingBot()
     const [member] = await db
       .select({ role: teamMember.role })
@@ -276,7 +276,7 @@ export function createBotsService(db: Database) {
   }
 
   async function getAfterWrite(tx: BotRunTransaction, id: string): Promise<BotView> {
-    const [row] = await botReadQuery(tx).where(eq(bot.id, id))
+    const [row] = await botReadQuery(tx).where(and(eq(bot.id, id), isNull(bot.deleted_at)))
     if (!row) throwMissingBot()
     return viewWithSkills(tx, row)
   }
@@ -296,7 +296,7 @@ export function createBotsService(db: Database) {
         const [locked] = await tx
           .select()
           .from(bot)
-          .where(and(eq(bot.id, id), eq(bot.team_id, current.record.team_id)))
+          .where(and(eq(bot.id, id), eq(bot.team_id, current.record.team_id), isNull(bot.deleted_at)))
           .for('update')
         if (!locked) throwMissingBot()
         if (locked.config_version !== configVersion)
@@ -309,7 +309,14 @@ export function createBotsService(db: Database) {
             config_version: sql`${bot.config_version} + 1`,
             updated_at: sql`clock_timestamp()`,
           })
-          .where(and(eq(bot.id, id), eq(bot.team_id, locked.team_id), eq(bot.config_version, configVersion)))
+          .where(
+            and(
+              eq(bot.id, id),
+              eq(bot.team_id, locked.team_id),
+              eq(bot.config_version, configVersion),
+              isNull(bot.deleted_at),
+            ),
+          )
           .returning()
         if (!updated) throw new ApiError(ERROR_CODES.VERSION_CONFLICT, 'Bot 配置已修改，请刷新后重试')
         await after(tx, updated)
@@ -321,7 +328,7 @@ export function createBotsService(db: Database) {
   }
 
   return {
-    /** 按名称、负责人和游标分页读取团队 Bot，团队成员只读访问。 */
+    /** 按名称、负责人和游标分页读取团队中未删除的 Bot。 */
     async list(actor: SessionUser, teamId: string, filters: BotListFilters) {
       await requireTeamMember(db, actor.id, teamId)
       const query = filters.query?.trim().replace(/[\\%_]/gu, '\\$&')
@@ -329,6 +336,7 @@ export function createBotsService(db: Database) {
         .where(
           and(
             eq(bot.team_id, teamId),
+            isNull(bot.deleted_at),
             filters.ownerUserId ? eq(bot.owner_user_id, filters.ownerUserId) : undefined,
             filters.cursor ? gt(bot.id, filters.cursor) : undefined,
             query
@@ -366,18 +374,11 @@ export function createBotsService(db: Database) {
       )
       return { items, nextCursor: rows.length > PAGE_SIZE ? (items.at(-1)?.id ?? null) : null }
     },
-    /** 读取 Bot 的配置和可用性，跨团队调用按不存在处理。 */
+    /** 读取 Bot 的配置和可用性，已删除或跨团队调用按不存在处理。 */
     async get(actor: SessionUser, id: string) {
       return viewWithSkills(db, await requireVisible(actor, id))
     },
-    /**
-     * 在团队内创建 Bot。管理员可在同一事务中绑定模型，失败时整次创建回滚。
-     * @param actor 发起创建的用户。
-     * @param teamId Bot 所属团队。
-     * @param input Bot 配置及可选的初始模型绑定。
-     * @returns 持久化后的 Bot 配置与可用性。
-     * @throws 权限不足、配置无效或团队内名称重复时返回业务错误。
-     */
+    /** 在团队内创建 Bot，管理员可在同一事务中绑定模型。 */
     async create(actor: SessionUser, teamId: string, input: CreateBotInput) {
       const fields = nameAndResponsibility(input)
       try {
@@ -395,6 +396,11 @@ export function createBotsService(db: Database) {
               created_by: actor.id,
               avatar_key: input.avatarKey ?? null,
               instructions: redactChatContent(input.instructions?.trim() ?? ''),
+              thinking_level: input.thinkingLevel ?? 'medium',
+              approval_mode: input.approvalMode ?? 'ask',
+              enabled_domains: input.enabledDomains
+                ? [...new Set(input.enabledDomains)]
+                : [...DEFAULT_BOT_ENABLED_DOMAINS],
             })
             .returning()
           if (!row) throw new Error('未能创建 Bot')
@@ -406,7 +412,7 @@ export function createBotsService(db: Database) {
         errorsForNameConflict(error)
       }
     },
-    /** 基于配置版本更新 Bot 的常规设置。 */
+    /** 基于配置版本更新 Bot 的常规配置、推理深度、审批策略与授权业务域。 */
     async update(actor: SessionUser, id: string, input: UpdateBotInput) {
       const fields = nameAndResponsibility(input)
       return checkedUpdate(
@@ -423,6 +429,9 @@ export function createBotsService(db: Database) {
             instructions: redactChatContent(
               input.instructions === undefined ? previous.instructions : input.instructions.trim(),
             ),
+            ...(input.thinkingLevel !== undefined ? { thinking_level: input.thinkingLevel } : {}),
+            ...(input.approvalMode !== undefined ? { approval_mode: input.approvalMode } : {}),
+            ...(input.enabledDomains !== undefined ? { enabled_domains: [...new Set(input.enabledDomains)] } : {}),
           }
         },
         async (tx, row) => {
@@ -431,14 +440,7 @@ export function createBotsService(db: Database) {
         },
       )
     },
-    /**
-     * 团队管理员使用当前配置版本绑定有效连接和目录模型。
-     * @param actor 发起绑定的用户。
-     * @param id 待修改的 Bot 标识。
-     * @param input 连接、模型及当前配置版本。
-     * @returns 更新后的 Bot 配置与可用性。
-     * @throws 权限不足、配置版本冲突或连接与模型不可用时返回业务错误。
-     */
+    /** 团队管理员使用当前配置版本绑定有效连接和目录模型。 */
     async bind(actor: SessionUser, id: string, input: BindBotModelInput) {
       return checkedUpdate(
         actor,
@@ -449,28 +451,7 @@ export function createBotsService(db: Database) {
         (tx, row) => addActivity(tx, row, actor.id, 'bot_model_bound'),
       )
     },
-    /**
-     * 修改 Bot 本地工具的目录权限，生效前停止已排队及正在运行的旧权限调用。
-     * @param actor 发起修改的团队成员。
-     * @param id Bot 标识。
-     * @param input 当前配置版本与目标访问模式。
-     * @returns 更新后的 Bot 配置。
-     * @throws 成员无权限或配置版本冲突时返回业务错误。
-     */
-    async setAccess(actor: SessionUser, id: string, input: BotAccessInput) {
-      return checkedUpdate(
-        actor,
-        id,
-        input.configVersion,
-        BOT_EDIT_ROLES,
-        async () => ({ access_mode: input.accessMode }),
-        async (tx, row) => {
-          await stopRunsForBot(tx, row.team_id, row.id)
-          await addActivity(tx, row, actor.id, 'bot_access_changed')
-        },
-      )
-    },
-    /** 更改开关，停用时停止运行并将未完成任务标记为受阻。 */
+    /** 启用或停用 Bot；停用时停止其所有活跃运行和待审批项。 */
     async setEnabled(actor: SessionUser, id: string, configVersion: number, enabled: boolean) {
       const status = enabled ? 'enabled' : 'disabled'
       return checkedUpdate(
@@ -480,49 +461,78 @@ export function createBotsService(db: Database) {
         BOT_EDIT_ROLES,
         async () => ({ status }),
         async (tx, row) => {
-          if (!enabled) {
-            await stopRunsForBot(tx, row.team_id, row.id)
-            await tx
-              .update(botTask)
-              .set({
-                status: 'waiting',
-                wait_reason: 'executor_unavailable',
-                blocked: true,
-                version: sql`${botTask.version} + 1`,
-                updated_at: sql`clock_timestamp()`,
-              })
-              .where(
-                and(
-                  eq(botTask.team_id, row.team_id),
-                  eq(botTask.executor_bot_id, row.id),
-                  inArray(botTask.status, ['pending', 'in_progress', 'waiting', 'awaiting_review']),
-                ),
-              )
-          }
+          if (!enabled) await stopRunsForBot(tx, row.team_id, row.id)
           await addActivity(tx, row, actor.id, enabled ? 'bot_enabled' : 'bot_disabled')
         },
       )
     },
-    /** 分页返回该团队成员可访问的会话运行。 */
+    /**
+     * 软删除 Bot：释放团队内同名占用、停止所有在途运行与待审批项、停用关联定时任务，并保留历史消息与用量可追溯。
+     * @param actor 管理员或开发成员。
+     * @param id Bot 标识。
+     * @param configVersion 并发控制版本号。
+     * @returns 删除确认。
+     */
+    async remove(actor: SessionUser, id: string, configVersion: number) {
+      const current = await requireVisible(actor, id, BOT_EDIT_ROLES)
+      await db.transaction(async (tx) => {
+        await requireTeamMember(tx, actor.id, current.record.team_id, BOT_EDIT_ROLES)
+        const [locked] = await tx
+          .select()
+          .from(bot)
+          .where(and(eq(bot.id, id), eq(bot.team_id, current.record.team_id), isNull(bot.deleted_at)))
+          .for('update')
+        if (!locked) throwMissingBot()
+        if (locked.config_version !== configVersion) {
+          throw new ApiError(ERROR_CODES.VERSION_CONFLICT, 'Bot 配置已修改，请刷新后重试')
+        }
+        const [removed] = await tx
+          .update(bot)
+          .set({
+            status: 'disabled',
+            deleted_at: sql`clock_timestamp()`,
+            config_version: sql`${bot.config_version} + 1`,
+            updated_at: sql`clock_timestamp()`,
+          })
+          .where(
+            and(
+              eq(bot.id, id),
+              eq(bot.team_id, locked.team_id),
+              eq(bot.config_version, configVersion),
+              isNull(bot.deleted_at),
+            ),
+          )
+          .returning()
+        if (!removed) throw new ApiError(ERROR_CODES.VERSION_CONFLICT, 'Bot 配置已修改，请刷新后重试')
+        await stopRunsForBot(tx, removed.team_id, removed.id)
+        await tx
+          .update(botRoutine)
+          .set({ enabled: false, updated_at: sql`clock_timestamp()` })
+          .where(and(eq(botRoutine.team_id, removed.team_id), eq(botRoutine.bot_id, removed.id)))
+        await addActivity(tx, removed, actor.id, 'bot_removed')
+      })
+      return { botId: id, removed: true as const }
+    },
+    /** 分页返回该团队成员可访问的会话运行（按最新倒序）。 */
     async runs(actor: SessionUser, id: string, cursor?: string) {
       const { record } = await requireVisible(actor, id)
       const rows = await db
         .select({ run: botRun })
         .from(botRun)
         .innerJoin(
-          botConversationMember,
+          botChatMember,
           and(
-            eq(botConversationMember.team_id, botRun.team_id),
-            eq(botConversationMember.conversation_id, botRun.conversation_id),
-            eq(botConversationMember.member_kind, 'user'),
-            eq(botConversationMember.member_id, actor.id),
-            isNull(botConversationMember.removed_at),
+            eq(botChatMember.team_id, botRun.team_id),
+            eq(botChatMember.chat_id, botRun.chat_id),
+            eq(botChatMember.member_kind, 'user'),
+            eq(botChatMember.member_id, actor.id),
+            isNull(botChatMember.removed_at),
           ),
         )
         .where(
           and(eq(botRun.team_id, record.team_id), eq(botRun.bot_id, id), cursor ? gt(botRun.id, cursor) : undefined),
         )
-        .orderBy(asc(botRun.id))
+        .orderBy(desc(botRun.created_at), asc(botRun.id))
         .limit(PAGE_SIZE + 1)
       const items = rows.slice(0, PAGE_SIZE).map(({ run }) => toBotRunSummary(run))
       return { items, nextCursor: rows.length > PAGE_SIZE ? (items.at(-1)?.id ?? null) : null }

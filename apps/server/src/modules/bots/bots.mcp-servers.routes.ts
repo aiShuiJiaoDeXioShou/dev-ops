@@ -99,7 +99,7 @@ async function validatedInput(tx: Pick<Database, 'select'>, teamId: string, inpu
     ? await tx
         .select({ id: bot.id })
         .from(bot)
-        .where(and(eq(bot.team_id, teamId), inArray(bot.id, ids)))
+        .where(and(eq(bot.team_id, teamId), inArray(bot.id, ids), isNull(bot.deleted_at)))
         .for('key share')
     : []
   if (rows.length !== ids.length) invalid('授予的 Bot 不属于当前团队')

@@ -3,7 +3,6 @@ import { Type, type Static } from 'typebox'
 import { Check } from 'typebox/value'
 import type { Database } from '../../platform/database/client.ts'
 import { skill, skillVersion } from '../knowledge/knowledge.tables.ts'
-import { platformBotSkills } from './bots.platform-skills/index.ts'
 import { botSkill } from './bots.tables.ts'
 
 const optionalId = Type.Union([Type.String(), Type.Null()])
@@ -31,7 +30,7 @@ export function skillVersionsOf(snapshot: unknown): BotSkillVersion[] | null {
 }
 
 /**
- * 从团队定义读取运行开始时的技能标识、摘要与内容版本。
+ * 从团队知识库读取运行开始时的技能标识、摘要与内容版本。
  * @param db 数据库或当前调度事务。
  * @param teamId 运行所属团队。
  * @param botId 已配置技能的 Bot。
@@ -72,7 +71,7 @@ export async function snapshotBotSkills(
 }
 
 /**
- * 读取会话中可用 Bot 共同提供的技能候选。
+ * 读取会话中可用 Bot 共同提供的团队技能候选。
  * @param db 数据库或当前会话事务。
  * @param teamId 会话所属团队。
  * @param runnableBotIds 已判定可运行的会话成员。
@@ -110,13 +109,5 @@ export async function readBotSkillCandidates(db: Pick<Database, 'select'>, teamI
     if (previous) previous.botIds.push(botId)
     else grouped.set(item.id, { ...item, botIds: [botId] })
   }
-  const builtins = platformBotSkills.map(({ id, name, identifier, summary }) => ({
-    id,
-    name,
-    identifier,
-    summary,
-    botIds: runnableBotIds,
-  }))
-  const builtInIdentifiers = new Set(platformBotSkills.map(({ identifier }) => identifier))
-  return [...builtins, ...[...grouped.values()].filter(({ identifier }) => !builtInIdentifiers.has(identifier))]
+  return [...grouped.values()]
 }

@@ -6,13 +6,13 @@ const uuidSchema = Type.String({ format: 'uuid' })
 /** 项目附件上传路由参数。 */
 export const projectAttachmentParamsSchema = Type.Object({ projectId: uuidSchema })
 
-/** 会话暂存附件的路由参数。 */
-export const conversationAttachmentParamsSchema = Type.Object({ conversationId: uuidSchema })
+/** Bot 会话暂存附件的路由参数。 */
+export const chatAttachmentParamsSchema = Type.Object({ chatId: uuidSchema })
 
-/** 已发送附件必须按可见的具体消息读取。 */
-export const conversationMessageAttachmentParamsSchema = Type.Object({
-  conversationId: uuidSchema,
-  messageId: uuidSchema,
+/** 已发送会话附件必须按可见的具体记录行读取。 */
+export const chatRowAttachmentParamsSchema = Type.Object({
+  chatId: uuidSchema,
+  rowId: uuidSchema,
   attachmentId: uuidSchema,
 })
 

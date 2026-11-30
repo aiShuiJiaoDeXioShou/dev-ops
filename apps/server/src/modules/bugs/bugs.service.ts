@@ -22,6 +22,7 @@ import { loadOwnerRefs } from '../identity/identity.display.ts'
 import { requireTeamMember, type SessionUser } from '../identity/identity.session.ts'
 import { validatePage } from '../../platform/http/pagination.ts'
 import { getProjectContext, lockProjectForWrite } from '../projects/projects.access.ts'
+import { emitBotPlatformEvent } from '../bots/bots.events.ts'
 import type { AttachmentBindingUseCases } from '../attachments/attachments.binding.ts'
 import { findRequirementSummaries, findRequirementSummaryById } from '../requirements/requirements.repository.ts'
 import {
@@ -269,6 +270,13 @@ export function createBugsService(deps: BugsServiceDeps) {
         actorUserId: actor.id,
       })
       return created
+    })
+    void emitBotPlatformEvent(db, {
+      teamId: project.teamId,
+      projectId,
+      eventType: 'bug.created',
+      summary: `项目新建缺陷 BUG-${row.number}：${row.title}`,
+      payload: { bugId: row.id, bugNumber: row.number, title: row.title, projectId },
     })
     return detail(row)
   }

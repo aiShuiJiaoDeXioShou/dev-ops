@@ -14,8 +14,8 @@ import type { StorageBucketRow, StorageService } from '../storage/storage.servic
 import type { SessionUser } from '../identity/identity.session.ts'
 import { requireTeamMember } from '../identity/identity.session.ts'
 import { getProjectContext, lockProjectForWrite } from '../projects/projects.access.ts'
-import { lockWritableBotConversation, requireBotConversation } from '../collaboration/bot-conversations.access.ts'
-import { findConversationMessageAttachment } from './conversation-attachments.read.ts'
+import { lockWritableBotChat, requireBotChat } from '../bots/bots.chat.access.ts'
+import { findChatRowAttachment } from './conversation-attachments.read.ts'
 import { appendActivity } from '../collaboration/collaboration.service.ts'
 import {
   normalizeAttachmentFileName,
@@ -80,14 +80,14 @@ export interface AttachmentsService {
   /** 上传临时附件；成功后返回摘要。 */
   uploadAttachment(actor: SessionUser, request: AttachmentUploadRequest): Promise<AttachmentUploadResult>
   /**
-   * 打开已发送附件的下载流。
+   * 打开已发送会话附件的下载流。
    * @param actor 当前用户。
-   * @param input 会话、消息及附件标识。
-   * @returns 下载元数据和对象流；非成员或消息未引用附件时抛出业务错误。
+   * @param input 会话、记录行及附件标识。
+   * @returns 下载元数据和对象流；非成员或记录行未引用附件时抛出业务错误。
    */
-  openConversationDownload(
+  openChatRowDownload(
     actor: SessionUser,
-    input: { conversationId: string; messageId: string; attachmentId: string },
+    input: { chatId: string; rowId: string; attachmentId: string },
   ): Promise<AttachmentDownload>
   /** 打开附件下载流；项目成员可下载，removed 附件视为不存在。 */
   openDownload(actor: SessionUser, attachmentId: string): Promise<AttachmentDownload>
@@ -187,7 +187,7 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
         ? { projectId: request.projectId, teamId: (await requireProjectWrite(actor, request.projectId)).teamId }
         : {
             conversationId: request.conversationId,
-            teamId: (await requireBotConversation(db, actor, request.conversationId, true)).team_id,
+            teamId: (await requireBotChat(db, actor, request.conversationId, true)).team_id,
           }
     const contentLength = parseAttachmentContentLength(request.contentLengthHeader, policy.maxFileBytes)
     const fileName = normalizeAttachmentFileName(decodeFileNameHeader(request.fileNameHeader))
@@ -237,7 +237,7 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
       try {
         row = await db.transaction(async (tx) => {
           if ('projectId' in scope) await lockProjectForWrite(tx, scope.projectId)
-          else await lockWritableBotConversation(tx, actor, scope.conversationId)
+          else await lockWritableBotChat(tx, actor, scope.conversationId)
           const inserted = await insertAttachment(tx, {
             id: attachmentId,
             ...scope,
@@ -290,12 +290,12 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
     return openObject(row)
   }
 
-  async function openConversationDownload(
+  async function openChatRowDownload(
     actor: SessionUser,
-    input: { conversationId: string; messageId: string; attachmentId: string },
+    input: { chatId: string; rowId: string; attachmentId: string },
   ) {
-    const room = await requireBotConversation(db, actor, input.conversationId)
-    const row = await findConversationMessageAttachment(db, { ...input, teamId: room.team_id })
+    const chat = await requireBotChat(db, actor, input.chatId)
+    const row = await findChatRowAttachment(db, { ...input, teamId: chat.team_id })
     if (!row) throw new ApiError(ERROR_CODES.ATTACHMENT_NOT_FOUND, '消息附件不存在')
     return openObject(row)
   }
@@ -323,9 +323,9 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
     const row = await findAttachmentById(db, attachmentId)
     if (!row) throw new ApiError(ERROR_CODES.ATTACHMENT_NOT_FOUND, '附件不存在或已被删除')
     if (row.conversation_id && row.status === 'temp' && row.uploaded_by_user_id === actor.id) {
-      const conversationId = row.conversation_id
+      const chatId = row.conversation_id
       const removed = await db.transaction(async (tx) => {
-        await lockWritableBotConversation(tx, actor, conversationId)
+        await lockWritableBotChat(tx, actor, chatId)
         return deleteTempAttachmentRecord(tx, row.id)
       })
       if (!removed) throw new ApiError(ERROR_CODES.ATTACHMENT_STATE_CONFLICT, '附件状态已变化，请刷新后重试')
@@ -400,7 +400,7 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
     getPolicy: () => ({ ...policy }),
     uploadAttachment,
     openDownload,
-    openConversationDownload,
+    openChatRowDownload,
     removeAttachment,
   }
 }

@@ -1,44 +1,24 @@
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql } from 'drizzle-orm'
 import { insertActivity } from '../collaboration/collaboration.repository.ts'
-import { botTask } from '../tasks/bot-tasks.tables.ts'
 import { stopRunsForBot, type BotRunTransaction } from './bots.run-queue.repository.ts'
 import { bot, botLoginSession, botModelConnection } from './bots.tables.ts'
 
 /**
- * 停止某条连接关联的执行并标记由该连接受阻的任务。
+ * 停止某条连接关联的全部 Bot 在途运行。
  * @param tx 连接状态更新所在事务。
  * @param teamId 负责该连接的团队。
  * @param connectionId 已不可用的连接。
- * @returns 同一事务内更新运行及任务。
+ * @returns 同一事务内更新关联运行。
  */
 export async function suspendConnectionWork(tx: BotRunTransaction, teamId: string, connectionId: string) {
   const bots = await tx
     .select({ id: bot.id })
     .from(bot)
-    .where(and(eq(bot.team_id, teamId), eq(bot.model_connection_id, connectionId)))
+    .where(and(eq(bot.team_id, teamId), eq(bot.model_connection_id, connectionId), isNull(bot.deleted_at)))
     .orderBy(asc(bot.id))
   if (!bots.length) return
   for (const { id } of bots) await stopRunsForBot(tx, teamId, id)
-  await tx
-    .update(botTask)
-    .set({
-      status: 'waiting',
-      wait_reason: 'executor_unavailable',
-      blocked: true,
-      version: sql`${botTask.version} + 1`,
-      updated_at: sql`clock_timestamp()`,
-    })
-    .where(
-      and(
-        eq(botTask.team_id, teamId),
-        inArray(
-          botTask.executor_bot_id,
-          bots.map(({ id }) => id),
-        ),
-        inArray(botTask.status, ['pending', 'in_progress', 'waiting']),
-      ),
-    )
 }
 
 /**

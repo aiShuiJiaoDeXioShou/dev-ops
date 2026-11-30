@@ -2,12 +2,12 @@ import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { success } from '../../platform/http/response.ts'
 import { requireActor } from '../identity/identity.actor.ts'
 import {
-  botAccessBody,
   bindBotModelBody,
   botCursorQuery,
   botListQuery,
   botListResponse,
   botParams,
+  botRemoveResponse,
   botResponse,
   botRunsResponse,
   botTeamParams,
@@ -18,7 +18,7 @@ import {
 import type { BotsService } from './bots.service.ts'
 
 /**
- * 注册团队 Bot 的管理和运行列表接口。
+ * 注册团队 Bot 的管理、软删除和运行列表接口。
  * @param app HTTP 应用实例。
  * @param options Bot 服务，用于校验团队、角色和并发版本。
  * @returns 注册完成，只写入 GET/POST 路由。
@@ -66,7 +66,7 @@ export const botsRoutes: FastifyPluginAsyncTypebox<{ service: BotsService }> = a
     '/bots/:botId/update',
     {
       schema: {
-        summary: '更新 Bot 配置',
+        summary: '更新 Bot 配置、推理深度、审批策略与授权业务域',
         params: botParams,
         body: updateBotBody,
         response: { 200: botResponse },
@@ -87,19 +87,6 @@ export const botsRoutes: FastifyPluginAsyncTypebox<{ service: BotsService }> = a
     },
     async (request) =>
       success(await service.bind(await requireActor(request), request.params.botId, request.body), request.id),
-  )
-  app.post(
-    '/bots/:botId/set-access',
-    {
-      schema: {
-        summary: '设置 Bot 本地工具访问范围',
-        params: botParams,
-        body: botAccessBody,
-        response: { 200: botResponse },
-      },
-    },
-    async (request) =>
-      success(await service.setAccess(await requireActor(request), request.params.botId, request.body), request.id),
   )
   for (const enabled of [true, false]) {
     app.post(
@@ -124,6 +111,22 @@ export const botsRoutes: FastifyPluginAsyncTypebox<{ service: BotsService }> = a
         ),
     )
   }
+  app.post(
+    '/bots/:botId/remove',
+    {
+      schema: {
+        summary: '软删除 Bot 并释放同名占用',
+        params: botParams,
+        body: botVersionBody,
+        response: { 200: botRemoveResponse },
+      },
+    },
+    async (request) =>
+      success(
+        await service.remove(await requireActor(request), request.params.botId, request.body.configVersion),
+        request.id,
+      ),
+  )
   app.get(
     '/bots/:botId/runs',
     {

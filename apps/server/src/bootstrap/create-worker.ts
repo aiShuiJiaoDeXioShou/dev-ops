@@ -10,7 +10,10 @@ import { reconcileCodeChangeFromRun, reconcilePendingCodeChanges } from '../modu
 import { runProjectFileCleanup } from '../modules/projects/projects.file-cleanup.ts'
 import { createProjectDashboardSync } from '../modules/projects/projects.dashboard-sync.ts'
 import { createGitConnectionAdapterFactory } from './create-git-connection-adapter.ts'
+import { eq } from 'drizzle-orm'
 import { reconcileExpiredBotRuns } from '../modules/bots/bots.run-queue.repository.ts'
+import { emitBotPlatformEvent } from '../modules/bots/bots.events.ts'
+import { pipelineRun } from '../modules/pipeline/pipeline.tables.ts'
 
 export type { PipelineSchedulerLogger } from '../modules/pipeline/pipeline.scheduler.ts'
 
@@ -45,6 +48,25 @@ export function createWorker(
     log,
     onRunFinalized: async (runId) => {
       await reconcileCodeChangeFromRun(database.db, runId)
+      const [run] = await database.db
+        .select({
+          teamId: pipelineRun.team_id,
+          projectId: pipelineRun.project_id,
+          workflowName: pipelineRun.workflow_name,
+          status: pipelineRun.status,
+          gitRef: pipelineRun.git_ref,
+        })
+        .from(pipelineRun)
+        .where(eq(pipelineRun.id, runId))
+      if (run && (run.status === 'failed' || run.status === 'succeeded')) {
+        void emitBotPlatformEvent(database.db, {
+          teamId: run.teamId,
+          projectId: run.projectId,
+          eventType: run.status === 'failed' ? 'pipeline.run.failed' : 'pipeline.run.succeeded',
+          summary: `流水线「${run.workflowName}」(${run.gitRef}) 执行${run.status === 'failed' ? '失败' : '成功'}`,
+          payload: { runId, workflowName: run.workflowName, status: run.status, gitRef: run.gitRef },
+        })
+      }
     },
   })
   const secretCipher = config.GIT_CREDENTIAL_ENCRYPTION_KEY

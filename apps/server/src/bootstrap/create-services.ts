@@ -43,6 +43,9 @@ import { createGitHubAccountService } from '../modules/integrations/integrations
 import { createSmtpMailer } from '../adapters/mail/smtp-mailer.ts'
 import type { MailSender } from '../adapters/mail/mail.types.ts'
 import { createGitConnectionAdapterFactory } from './create-git-connection-adapter.ts'
+import { eq } from 'drizzle-orm'
+import { pipelineRun } from '../modules/pipeline/pipeline.tables.ts'
+import { emitBotPlatformEvent } from '../modules/bots/bots.events.ts'
 
 /**
  * 组装进程级依赖：数据库连接、认证实例与后续业务模块。
@@ -185,6 +188,25 @@ export function createServices(
     db: database.db,
     onRunFinalized: async (runId) => {
       await reconcileCodeChangeFromRun(database.db, runId)
+      const [run] = await database.db
+        .select({
+          teamId: pipelineRun.team_id,
+          projectId: pipelineRun.project_id,
+          workflowName: pipelineRun.workflow_name,
+          status: pipelineRun.status,
+          gitRef: pipelineRun.git_ref,
+        })
+        .from(pipelineRun)
+        .where(eq(pipelineRun.id, runId))
+      if (run && (run.status === 'failed' || run.status === 'succeeded')) {
+        void emitBotPlatformEvent(database.db, {
+          teamId: run.teamId,
+          projectId: run.projectId,
+          eventType: run.status === 'failed' ? 'pipeline.run.failed' : 'pipeline.run.succeeded',
+          summary: `流水线「${run.workflowName}」(${run.gitRef}) 执行${run.status === 'failed' ? '失败' : '成功'}`,
+          payload: { runId, workflowName: run.workflowName, status: run.status, gitRef: run.gitRef },
+        })
+      }
     },
     config: {
       leaseTtlSeconds: config.PIPELINE_LEASE_TTL_SECONDS,

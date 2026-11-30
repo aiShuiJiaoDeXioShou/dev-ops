@@ -1,38 +1,25 @@
-import { and, asc, count, eq, gt, inArray, lt, lte, notExists, or, sql } from 'drizzle-orm'
-import { alias } from 'drizzle-orm/pg-core'
+import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm'
 import type { Database } from '../../platform/database/client.ts'
-import { botMessage } from '../collaboration/bot-conversations.tables.ts'
-import {
-  advanceBotRelay,
-  defaultBotRelayLimits,
-  openBotRelay,
-  readBotRelayReceivers,
-  updateBotRelay,
-  type BotRelayLimits,
-} from '../collaboration/bot-relay.repository.ts'
-import { botConversationBotSetting, botRoomRelay } from '../collaboration/bot-relay.tables.ts'
-import { botTask } from '../tasks/bot-tasks.tables.ts'
-import { enqueueBotRun, writeRunState, type BotRunRecord, type BotRunTransaction } from './bots.run-enqueue.ts'
 import { isBotBudgetExhausted } from './bots.budget-read.ts'
-import { recordBotMemoryJob } from './bots.memory-jobs.ts'
-import { botRunInput } from './bots.session.tables.ts'
-import { snapshotBotSkills } from './bots.skills.ts'
+import { botApproval, botChat, botChatRow, botRoutine } from './bots.chat.tables.ts'
+import { notifyBotStream } from './bots.stream.ts'
+import { botRun } from './bots.tables.ts'
 import { addBotDailyUsage } from './bots.usage.repository.ts'
-import { bot, botRun } from './bots.tables.ts'
 
-export type { BotRunRecord, BotRunTransaction } from './bots.run-enqueue.ts'
-export { enqueueBotRun } from './bots.run-enqueue.ts'
-
-export type ConversationBotRunRecord = BotRunRecord & { conversation_id: string }
-
-/**
- * 校验运行归属于一个会话。
- * @param run 已读取的运行记录。
- * @returns 运行有会话标识时为 true。
- */
-export function isConversationBotRun(run: BotRunRecord): run is ConversationBotRunRecord {
-  return run.conversation_id !== null
-}
+export type BotRunTransaction = Parameters<Parameters<Database['transaction']>[0]>[0]
+export type BotRunRecord = typeof botRun.$inferSelect
+export type BotRunMode = 'chat' | 'subagent' | 'routine_in_chat' | 'routine_alongside'
+export type BotRunStatus = 'queued' | 'running' | 'waiting_approval' | 'succeeded' | 'failed' | 'stopped'
+export type BotRunFailureKind =
+  | 'model_error'
+  | 'model_quota'
+  | 'timeout'
+  | 'turn_limit'
+  | 'execution_interrupted'
+  | 'model_unavailable'
+  | 'tool_error'
+  | 'budget_exhausted'
+  | 'context_overflow'
 
 export interface BotRunLease {
   id: string
@@ -40,545 +27,761 @@ export interface BotRunLease {
   epoch: number
 }
 
-export interface BotQueueLimits {
+export interface ClaimBotRunLimits {
   global: number
   perTeam: number
   ttlSeconds: number
 }
 
-type FinishInput = {
-  turns?: number
-  usage?: unknown
-  mentions?: string[]
-  skipped?: boolean
-  relayLimits?: BotRelayLimits
-} & ({ status: 'succeeded' | 'stopped' } | { status: 'failed'; failureKind: string; failureMessage: string })
+export interface EnqueueBotRunInput {
+  teamId: string
+  chatId: string
+  botId: string
+  triggerUserId: string
+  triggerRowId?: string | null
+  parentRunId?: string | null
+  subagentLabel?: string | null
+  subagentGoal?: string | null
+  routineId?: string | null
+  runMode?: BotRunMode
+  configSnapshot?: Record<string, unknown>
+}
 
-function activeLease(lease: BotRunLease) {
-  return and(
-    eq(botRun.id, lease.id),
-    eq(botRun.status, 'running'),
-    eq(botRun.lease_owner, lease.owner),
-    eq(botRun.lease_epoch, lease.epoch),
-    gt(botRun.lease_until, sql`clock_timestamp()`),
-  )
+export interface BotRunOutcome {
+  status: 'succeeded' | 'failed' | 'stopped'
+  failureKind?: BotRunFailureKind
+  failureMessage?: string
+  resultSummary?: string | null
+  turns: number
+  usage?: unknown
+}
+
+const ACTIVE_RUN_STATUSES = ['queued', 'running', 'waiting_approval'] as const
+
+/**
+ * 在事务中入队一次新的 Bot 运行并广播实时流事件。
+ * @param tx 业务写事务。
+ * @param input 运行归属、触发来源和配置快照。
+ * @returns 新建的运行记录。
+ */
+export async function enqueueBotRun(tx: BotRunTransaction, input: EnqueueBotRunInput): Promise<BotRunRecord> {
+  const [inserted] = await tx
+    .insert(botRun)
+    .values({
+      team_id: input.teamId,
+      chat_id: input.chatId,
+      bot_id: input.botId,
+      trigger_user_id: input.triggerUserId,
+      trigger_row_id: input.triggerRowId ?? null,
+      parent_run_id: input.parentRunId ?? null,
+      subagent_label: input.subagentLabel ?? null,
+      subagent_goal: input.subagentGoal ?? null,
+      routine_id: input.routineId ?? null,
+      run_mode: input.runMode ?? 'chat',
+      status: 'queued',
+      config_snapshot: input.configSnapshot ?? {},
+    })
+    .returning()
+  if (!inserted) throw new Error('未能创建 Bot 运行记录')
+  await notifyBotStream(tx, {
+    type: 'run',
+    teamId: inserted.team_id,
+    chatId: inserted.chat_id,
+    runId: inserted.id,
+    status: inserted.status,
+  })
+  return inserted
 }
 
 /**
- * 领取首条符合全局、团队与会话并发条件的工作，固定运行配置。
- * @param db 当前执行进程使用的数据库连接。
- * @param owner 执行进程唯一标识。
- * @param limits 全局和团队并发上限及租约秒数。
- * @returns 本进程领取的运行；当前没有名额或任务时返回 null。
+ * 领取一条满足团队并发与前台会话并发约束的待执行运行。
+ * @param db 执行服务数据库。
+ * @param owner 当前执行进程标识。
+ * @param limits 全局、团队并发与租约时长。
+ * @returns 已成功拿到租约的运行记录；无可执行任务时返回 null。
  */
-export async function claimBotRun(db: Database, owner: string, limits: BotQueueLimits): Promise<BotRunRecord | null> {
+export async function claimBotRun(
+  db: Database,
+  owner: string,
+  limits: ClaimBotRunLimits,
+): Promise<BotRunRecord | null> {
   return db.transaction(async (tx) => {
-    // 领取需要跨进程核对同一份额度，单纯锁定候选运行无法防止超领。
-    await tx.execute(sql`select pg_advisory_xact_lock(164836, 2)`)
-    const [capacity] = await tx.select({ running: count() }).from(botRun).where(eq(botRun.status, 'running'))
-    if (!capacity || capacity.running >= limits.global) return null
-
-    const previous = alias(botRun, 'previous_run')
-    const teamRunning = alias(botRun, 'team_running')
-    const botRunning = alias(botRun, 'bot_running')
-    const activeRelay = alias(botRoomRelay, 'active_relay')
-    const relayForConversation = tx
-      .select({ id: activeRelay.id })
-      .from(activeRelay)
-      .where(
-        and(
-          eq(activeRelay.conversation_id, botRun.conversation_id),
-          inArray(activeRelay.status, ['running', 'paused']),
-        ),
-      )
-
-    const [candidate] = await tx
-      .select({
-        id: botRun.id,
-        teamId: botRun.team_id,
-        botId: botRun.bot_id,
-        resumes: botRun.resume_count,
-        relayId: botRun.relay_id,
-        relayRole: botRun.relay_role,
-        conversationId: botRun.conversation_id,
-        messageId: botRun.trigger_message_id,
-        actorId: botRun.trigger_user_id,
-      })
+    const candidates = await tx
+      .select()
       .from(botRun)
-      .where(
-        and(
-          eq(botRun.status, 'queued'),
-          or(sql`${botRun.relay_id} in (${relayForConversation})`, notExists(relayForConversation)),
-          notExists(
-            tx
-              .select({ id: botRunning.id })
-              .from(botRunning)
-              .where(
-                and(
-                  eq(botRunning.team_id, botRun.team_id),
-                  eq(botRunning.bot_id, botRun.bot_id),
-                  eq(botRunning.status, 'running'),
-                  or(eq(botRunning.kind, 'memory_consolidation'), eq(botRun.kind, 'memory_consolidation')),
-                ),
-              ),
-          ),
-
-          notExists(
-            tx
-              .select({ id: previous.id })
-              .from(previous)
-              .where(
-                and(
-                  eq(previous.conversation_id, botRun.conversation_id),
-                  or(
-                    eq(previous.status, 'running'),
-                    and(
-                      eq(previous.status, 'queued'),
-                      or(sql`${previous.relay_id} = ${botRun.relay_id}`, notExists(relayForConversation)),
-                      or(
-                        lt(previous.created_at, botRun.created_at),
-                        and(eq(previous.created_at, botRun.created_at), lt(previous.id, botRun.id)),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ),
-          sql`(${tx
-            .select({ amount: count() })
-            .from(teamRunning)
-            .where(
-              and(eq(teamRunning.team_id, botRun.team_id), eq(teamRunning.status, 'running')),
-            )}) < ${limits.perTeam}`,
-        ),
-      )
-      .orderBy(
-        sql`case when ${botRun.kind} = 'memory_consolidation' then 1 else 0 end`,
-        asc(botRun.created_at),
-        asc(botRun.id),
-      )
-      .limit(1)
+      .where(eq(botRun.status, 'queued'))
+      .orderBy(asc(botRun.created_at), asc(botRun.id))
+      .limit(20)
       .for('update', { skipLocked: true })
-    if (!candidate) return null
-    let relayId = candidate.relayId
-    if (!relayId && candidate.relayRole && candidate.conversationId && candidate.messageId) {
-      const scope = { teamId: candidate.teamId, conversationId: candidate.conversationId }
-      const receivers = await readBotRelayReceivers(tx, scope, candidate.messageId)
-      const relay = await openBotRelay(tx, {
-        ...scope,
-        messageId: candidate.messageId,
-        actorId: candidate.actorId,
-        receivers: receivers.ids,
-      })
-      if (!relay) return null
-      relayId = relay.id
-    }
-    if (await isBotBudgetExhausted(tx, candidate.teamId)) {
-      const [rejected] = await tx
+
+    for (const candidate of candidates) {
+      if (candidate.stop_requested) {
+        await tx
+          .update(botRun)
+          .set({
+            status: 'stopped',
+            pending_state: null,
+            finished_at: sql`clock_timestamp()`,
+            updated_at: sql`clock_timestamp()`,
+          })
+          .where(eq(botRun.id, candidate.id))
+        await notifyBotStream(tx, {
+          type: 'run',
+          teamId: candidate.team_id,
+          chatId: candidate.chat_id,
+          runId: candidate.id,
+          status: 'stopped',
+        })
+        continue
+      }
+
+      // 检查团队月度预算是否耗尽
+      if (await isBotBudgetExhausted(tx, candidate.team_id)) {
+        await tx
+          .update(botRun)
+          .set({
+            status: 'failed',
+            failure_kind: 'budget_exhausted',
+            failure_message: '当前团队本月 Bot 费用预算已用尽，请联系管理员调整预算。',
+            pending_state: null,
+            finished_at: sql`clock_timestamp()`,
+            updated_at: sql`clock_timestamp()`,
+          })
+          .where(eq(botRun.id, candidate.id))
+        await notifyBotStream(tx, {
+          type: 'run',
+          teamId: candidate.team_id,
+          chatId: candidate.chat_id,
+          runId: candidate.id,
+          status: 'failed',
+        })
+        continue
+      }
+
+      // 检查团队并发上限
+      const [{ runningCount = 0 } = {}] = await tx
+        .select({ runningCount: sql<number>`count(*)::int` })
+        .from(botRun)
+        .where(and(eq(botRun.team_id, candidate.team_id), eq(botRun.status, 'running')))
+      if (runningCount >= limits.perTeam) continue
+
+      // 前台对话与会话内 Routine 受 (chat_id, bot_id) 并发槽约束；子代理与旁路 Routine 不受阻
+      if (candidate.run_mode === 'chat' || candidate.run_mode === 'routine_in_chat') {
+        const [foregroundConflict] = await tx
+          .select({ id: botRun.id })
+          .from(botRun)
+          .where(
+            and(
+              eq(botRun.chat_id, candidate.chat_id),
+              eq(botRun.bot_id, candidate.bot_id),
+              eq(botRun.status, 'running'),
+              inArray(botRun.run_mode, ['chat', 'routine_in_chat']),
+            ),
+          )
+          .limit(1)
+        if (foregroundConflict) continue
+      }
+
+      const [claimed] = await tx
         .update(botRun)
         .set({
-          status: 'failed',
-          relay_id: relayId,
-          failure_kind: 'budget_exhausted',
-          failure_message: '团队本月 Bot 预算已用完',
-          finished_at: sql`clock_timestamp()`,
+          status: 'running',
+          lease_owner: owner,
+          lease_until: sql`clock_timestamp() + ${limits.ttlSeconds} * interval '1 second'`,
+          lease_epoch: sql`${botRun.lease_epoch} + 1`,
+          started_at: sql`coalesce(${botRun.started_at}, clock_timestamp())`,
           updated_at: sql`clock_timestamp()`,
         })
         .where(and(eq(botRun.id, candidate.id), eq(botRun.status, 'queued')))
         .returning()
-      if (rejected) {
-        await updateTaskAfterRun(tx, rejected)
-        await writeRunState(tx, rejected)
-        await requeuePendingInputs(tx, rejected)
-        await settleBotRelay(tx, rejected)
-        if (rejected.kind === 'memory_consolidation') await recordBotMemoryJob(tx, rejected, 'skipped_budget')
-      }
-      return null
-    }
-    const skillVersions = candidate.resumes ? [] : await snapshotBotSkills(tx, candidate.teamId, candidate.botId)
+      if (!claimed) continue
 
-    const [run] = await tx
-      .update(botRun)
-      .set({
-        status: 'running',
-        relay_id: relayId,
-        lease_owner: owner,
-        lease_until: sql`clock_timestamp() + ${limits.ttlSeconds} * interval '1 second'`,
-        lease_epoch: sql`${botRun.lease_epoch} + 1`,
-        config_snapshot: candidate.resumes
-          ? sql`${botRun.config_snapshot}`
-          : sql`coalesce((
-          select jsonb_build_object(
-            'name', ${bot.name}, 'responsibility', ${bot.responsibility}, 'instructions', ${bot.instructions},
-            'modelConnectionId', ${bot.model_connection_id}, 'modelId', ${bot.model_id}, 'status', ${bot.status},
-            'modelOverride', ${botConversationBotSetting.model_id},
-            'thinkingLevel', ${botConversationBotSetting.thinking_level},
-            'accessMode', ${bot.access_mode},
-            'skillVersions', ${JSON.stringify(skillVersions)}::jsonb
-          )
-          from ${bot} left join ${botConversationBotSetting}
-            on ${botConversationBotSetting.team_id} = ${botRun.team_id}
-              and ${botConversationBotSetting.conversation_id} = ${botRun.conversation_id}
-              and ${botConversationBotSetting.bot_id} = ${botRun.bot_id}
-          where ${bot.id} = ${botRun.bot_id} and ${bot.team_id} = ${botRun.team_id}
-        ), '{}'::jsonb)`,
-        started_at: sql`coalesce(${botRun.started_at}, clock_timestamp())`,
-        updated_at: sql`clock_timestamp()`,
+      await notifyBotStream(tx, {
+        type: 'run',
+        teamId: claimed.team_id,
+        chatId: claimed.chat_id,
+        runId: claimed.id,
+        status: claimed.status,
       })
-      .where(and(eq(botRun.id, candidate.id), eq(botRun.status, 'queued')))
-      .returning()
-    if (!run) return null
-    if (run.task_id) {
-      await tx
-        .update(botTask)
-        .set({
-          status: 'in_progress',
-          wait_reason: null,
-          version: sql`${botTask.version} + 1`,
-          updated_at: sql`clock_timestamp()`,
-        })
-        .where(
-          and(
-            eq(botTask.id, run.task_id),
-            eq(botTask.team_id, run.team_id),
-            eq(botTask.executor_bot_id, run.bot_id),
-            eq(botTask.input_version, run.input_version),
-            eq(botTask.blocked, false),
-            inArray(botTask.status, ['pending', 'waiting']),
-          ),
-        )
+      return claimed
     }
-    await writeRunState(tx, run)
-    return run
+    return null
   })
 }
 
 /**
- * 校验当前运行仍属于该租约，并把行锁持有到调用方事务结束。
- * @param tx 为工具事件或结果提供原子性的事务。
- * @param lease 执行进程持有的运行、领取者和代次。
- * @returns 当前状态；租约失效、结束或代次不符时返回 null。
+ * 续租当前运行的租约并检查是否已被请求停止。
+ * @param db 执行服务数据库。
+ * @param lease 持有的运行租约。
+ * @param ttlSeconds 新租约有效期（秒）。
+ * @returns 租约是否仍然有效以及停止请求标记。
  */
-export async function lockBotRunLease(tx: BotRunTransaction, lease: BotRunLease): Promise<BotRunRecord | null> {
-  const [run] = await tx.select().from(botRun).where(activeLease(lease)).for('update')
-  return run ?? null
-}
-
-/**
- * 续租并读取停止请求。
- * @param db 数据库写入端。
- * @param lease 当前执行进程的领取凭证。
- * @param ttlSeconds 新租约在数据库当前时间之后的有效秒数。
- * @returns 停止标记；租约已失效时返回 null，失效的租约不能复活。
- */
-export async function renewBotRunLease(db: Database, lease: BotRunLease, ttlSeconds: number) {
-  const [updated] = await db
+export async function heartbeatBotRunLease(
+  db: Database,
+  lease: BotRunLease,
+  ttlSeconds: number,
+): Promise<{ alive: boolean; stopRequested: boolean }> {
+  const [row] = await db
     .update(botRun)
     .set({
       lease_until: sql`clock_timestamp() + ${ttlSeconds} * interval '1 second'`,
       updated_at: sql`clock_timestamp()`,
     })
-    .where(activeLease(lease))
+    .where(
+      and(
+        eq(botRun.id, lease.id),
+        eq(botRun.status, 'running'),
+        eq(botRun.lease_owner, lease.owner),
+        eq(botRun.lease_epoch, lease.epoch),
+      ),
+    )
     .returning({ stopRequested: botRun.stop_requested })
-  return updated ?? null
+  if (!row) return { alive: false, stopRequested: true }
+  return { alive: true, stopRequested: row.stopRequested }
 }
 
-async function updateTaskAfterRun(tx: BotRunTransaction, run: BotRunRecord) {
-  if (!run.task_id) return
-  const reason = run.status === 'stopped' ? 'stopped' : run.status === 'failed' ? 'run_failed' : 'needs_input'
-  await tx
-    .update(botTask)
-    .set({
-      status: 'waiting',
-      wait_reason: reason,
-      version: sql`${botTask.version} + 1`,
-      updated_at: sql`clock_timestamp()`,
-    })
-    .where(
-      and(
-        eq(botTask.id, run.task_id),
-        eq(botTask.team_id, run.team_id),
-        eq(botTask.executor_bot_id, run.bot_id),
-        eq(botTask.input_version, run.input_version),
-        inArray(
-          botTask.status,
-          run.failure_kind === 'budget_exhausted' ? ['pending', 'waiting', 'in_progress'] : ['in_progress'],
-        ),
-        eq(botTask.blocked, false),
-      ),
-    )
-}
-
-async function requeuePendingInputs(tx: BotRunTransaction, run: BotRunRecord) {
-  if (!isConversationBotRun(run)) return
-  const pending = await tx
-    .select({ id: botRunInput.id, messageId: botRunInput.message_id, sender: botMessage.speaker_id })
-    .from(botRunInput)
-    .innerJoin(
-      botMessage,
-      and(
-        eq(botMessage.id, botRunInput.message_id),
-        eq(botMessage.team_id, run.team_id),
-        eq(botMessage.conversation_id, run.conversation_id),
-      ),
-    )
-    .where(
-      and(
-        eq(botRunInput.run_id, run.id),
-        eq(botRunInput.team_id, run.team_id),
-        inArray(botRunInput.status, ['pending', 'delivering']),
-      ),
-    )
-    .orderBy(asc(botMessage.sequence))
-  for (const { id, messageId, sender } of pending) {
-    if (!sender) throw new Error('待投递 Bot 消息缺少触发人')
-    const next = await enqueueBotRun(tx, {
-      team_id: run.team_id,
-      conversation_id: run.conversation_id,
-      bot_id: run.bot_id,
-      trigger_user_id: sender,
-      trigger_message_id: messageId,
-      input_version: 0,
-      ...(run.relay_id ? { relay_role: 'mention', hop: 0 } : {}),
-    })
-    await tx
-      .update(botMessage)
-      .set({ run_id: next.id, updated_at: sql`clock_timestamp()` })
-      .where(and(eq(botMessage.team_id, run.team_id), eq(botMessage.id, messageId), eq(botMessage.run_id, run.id)))
-    await tx
-      .update(botRunInput)
-      .set({ status: 'requeued', updated_at: sql`clock_timestamp()` })
-      .where(eq(botRunInput.id, id))
-  }
-}
-
-async function settleBotRelay(tx: BotRunTransaction, run: BotRunRecord, outcome?: FinishInput) {
-  if (!run.relay_id || !run.conversation_id) return
-  const [relay] = await tx
+/**
+ * 在事务中锁定仍由当前租约持有的运行记录，防止过期执行者继续写库。
+ * @param tx 当前事务。
+ * @param lease 运行租约。
+ * @returns 锁定后的运行记录；租约失效时返回 undefined。
+ */
+export async function lockBotRunLease(tx: BotRunTransaction, lease: BotRunLease): Promise<BotRunRecord | undefined> {
+  const [row] = await tx
     .select()
-    .from(botRoomRelay)
+    .from(botRun)
     .where(
       and(
-        eq(botRoomRelay.id, run.relay_id),
-        eq(botRoomRelay.team_id, run.team_id),
-        eq(botRoomRelay.conversation_id, run.conversation_id),
-        eq(botRoomRelay.status, 'running'),
+        eq(botRun.id, lease.id),
+        eq(botRun.status, 'running'),
+        eq(botRun.lease_owner, lease.owner),
+        eq(botRun.lease_epoch, lease.epoch),
       ),
     )
     .for('update')
-  if (!relay) return
-  if (run.failure_kind === 'budget_exhausted') {
-    await updateBotRelay(tx, relay, { status: 'finished', end_reason: 'budget_exhausted', pending_bot_ids: [] }, run.id)
-    return
-  }
-  await advanceBotRelay(
-    tx,
-    relay,
-    outcome?.relayLimits ?? defaultBotRelayLimits,
-    enqueueBotRun,
-    run,
-    outcome?.mentions,
-    run.status === 'succeeded' && !outcome?.skipped,
-  )
+  return row
 }
 
 /**
- * 防止旧代次覆盖运行，原子写入终态与用量，并收口仍在执行的任务。
- * @param tx 用于同时提交最终消息的事务。
- * @param lease 执行进程的领取凭证。
- * @param outcome 运行终态、轮次和测得的用量。
- * @returns 更新后的运行；代次失效时返回 null，其他数据库异常向上传递。
+ * 将运行挂起为 waiting_approval 并释放租约与会话并发槽，让用户可继续正常对话。
+ * @param tx 挂起与写入审批卡的同一事务。
+ * @param lease 当前运行租约。
+ * @param pendingState 供审批决策后恢复续跑的上下文快照。
+ * @param turns 当前已完成轮次。
+ * @param usage 截至挂起点的累计用量。
+ * @returns 是否成功进入等待审批状态。
  */
-export async function finishBotRun(tx: BotRunTransaction, lease: BotRunLease, outcome: FinishInput) {
-  const failure = outcome.status === 'failed' ? outcome : null
-  const [run] = await tx
+export async function pauseBotRunForApproval(
+  tx: BotRunTransaction,
+  lease: BotRunLease,
+  pendingState: Record<string, unknown>,
+  turns: number,
+  usage?: unknown,
+): Promise<boolean> {
+  const [updated] = await tx
     .update(botRun)
     .set({
-      status: sql`case when ${botRun.stop_requested} then 'stopped' else ${outcome.status} end`,
-      failure_kind: sql`case when ${botRun.stop_requested} then null else ${failure?.failureKind ?? null} end`,
-      failure_message: sql`case when ${botRun.stop_requested} then null else ${failure?.failureMessage ?? null} end`,
+      status: 'waiting_approval',
+      pending_state: pendingState,
+      lease_owner: null,
+      lease_until: null,
+      turns,
+      ...(usage !== undefined ? { usage } : {}),
+      updated_at: sql`clock_timestamp()`,
+    })
+    .where(
+      and(
+        eq(botRun.id, lease.id),
+        eq(botRun.status, 'running'),
+        eq(botRun.lease_owner, lease.owner),
+        eq(botRun.lease_epoch, lease.epoch),
+      ),
+    )
+    .returning({ id: botRun.id, teamId: botRun.team_id, chatId: botRun.chat_id })
+  if (!updated) return false
+  await notifyBotStream(tx, {
+    type: 'run',
+    teamId: updated.teamId,
+    chatId: updated.chatId,
+    runId: updated.id,
+    status: 'waiting_approval',
+  })
+  return true
+}
+
+/**
+ * 结束当前运行、归集日用量并同步 Routine 最近状态。
+ * @param tx 终态写入事务。
+ * @param lease 当前持有的租约。
+ * @param outcome 终态、失败分类、轮次与用量。
+ * @returns 更新后的运行记录；若租约已失效则返回 null。
+ */
+export async function finishBotRun(
+  tx: BotRunTransaction,
+  lease: BotRunLease,
+  outcome: BotRunOutcome,
+): Promise<BotRunRecord | null> {
+  const [updated] = await tx
+    .update(botRun)
+    .set({
+      status: outcome.status,
+      failure_kind: outcome.status === 'failed' ? (outcome.failureKind ?? 'model_error') : null,
+      failure_message: outcome.status === 'failed' ? (outcome.failureMessage ?? '模型执行失败') : null,
+      result_summary: outcome.resultSummary ?? null,
+      pending_state: null,
+      lease_owner: null,
+      lease_until: null,
+      turns: outcome.turns,
       usage: outcome.usage ?? null,
-      turns: outcome.turns ?? 0,
-      relay_mentions: outcome.mentions ?? null,
-      is_skipped: outcome.skipped ?? false,
-      lease_owner: null,
-      lease_until: null,
       finished_at: sql`clock_timestamp()`,
       updated_at: sql`clock_timestamp()`,
     })
-    .where(activeLease(lease))
+    .where(
+      and(
+        eq(botRun.id, lease.id),
+        eq(botRun.status, 'running'),
+        eq(botRun.lease_owner, lease.owner),
+        eq(botRun.lease_epoch, lease.epoch),
+      ),
+    )
     .returning()
-  if (!run) return null
-  await addBotDailyUsage(tx, run, outcome.usage)
-  if (run.kind === 'memory_consolidation' && run.status !== 'succeeded') {
-    await recordBotMemoryJob(tx, run, run.failure_kind === 'model_unavailable' ? 'skipped_model' : 'failed')
-  }
-  await updateTaskAfterRun(tx, run)
-  await writeRunState(tx, run)
-  await requeuePendingInputs(tx, run)
-  await settleBotRelay(tx, run, outcome)
-  return run
-}
-
-async function recoverClaim(tx: BotRunTransaction, run: BotRunRecord, resumeLimit: number) {
-  const shouldResume = !run.stop_requested && run.resume_count < resumeLimit
-  const [recovered] = await tx
-    .update(botRun)
-    .set({
-      status: shouldResume ? 'queued' : run.stop_requested ? 'stopped' : 'failed',
-      resume_count: run.resume_count + (shouldResume ? 1 : 0),
-      failure_kind: shouldResume || run.stop_requested ? null : 'execution_interrupted',
-      failure_message: shouldResume || run.stop_requested ? null : '执行服务多次中断，未能完成运行',
-      lease_owner: null,
-      lease_until: null,
-      finished_at: shouldResume ? null : sql`clock_timestamp()`,
-      updated_at: sql`clock_timestamp()`,
-    })
-    .where(and(eq(botRun.id, run.id), eq(botRun.status, 'running'), eq(botRun.lease_epoch, run.lease_epoch)))
-    .returning()
-  if (!recovered) return
-  await writeRunState(tx, recovered)
-  if (!shouldResume) {
-    await updateTaskAfterRun(tx, recovered)
-    await requeuePendingInputs(tx, recovered)
-    await settleBotRelay(tx, recovered)
-    if (recovered.kind === 'memory_consolidation') await recordBotMemoryJob(tx, recovered, 'failed')
-  }
-}
-
-/**
- * 将仍持有的运行主动交还队列，供关闭后的执行进程从同一运行恢复。
- * @param db 执行进程数据库。
- * @param lease 本次运行的有效租约。
- * @param resumeLimit 单次运行允许的自动续跑上限。
- * @returns 租约失效时直接结束，数据库异常向上传递。
- */
-export async function releaseInterruptedBotRun(db: Database, lease: BotRunLease, resumeLimit: number): Promise<void> {
-  await db.transaction(async (tx) => {
-    const run = await lockBotRunLease(tx, lease)
-    if (run) await recoverClaim(tx, run, resumeLimit)
-  })
-}
-
-/**
- * 让失去租约的运行重新入队，达到续跑上限后收口为中断失败。
- * @param db 调度进程的数据库连接。
- * @param resumeLimit 同一运行允许的自动续跑次数。
- * @returns 本次处理数量；其他调度进程持有的行跳过。
- */
-export async function reconcileExpiredBotRuns(db: Database, resumeLimit = 2): Promise<number> {
-  return db.transaction(async (tx) => {
-    const rows = await tx
-      .select()
-      .from(botRun)
-      .where(and(eq(botRun.status, 'running'), lte(botRun.lease_until, sql`clock_timestamp()`)))
-      .orderBy(asc(botRun.conversation_id), asc(botRun.id))
-      .limit(50)
-      .for('update', { skipLocked: true })
-    // 以会话顺序取事件锁，避免多个调度进程交叉等锁。
-    for (const run of rows) await recoverClaim(tx, run, resumeLimit)
-    return rows.length
-  })
-}
-
-/**
- * 标记已停用 Bot 的在途运行，并在同一事务取消尚未开始的运行。
- * @param tx 保存停用状态的事务。
- * @param teamId Bot 所属团队。
- * @param botId 被停用的 Bot。
- * @returns 成功更新后完成。
- */
-export async function stopRunsForBot(tx: BotRunTransaction, teamId: string, botId: string) {
-  const scope = and(eq(botRun.team_id, teamId), eq(botRun.bot_id, botId))
-  await tx
-    .update(botRun)
-    .set({ stop_requested: true, updated_at: sql`clock_timestamp()` })
-    .where(and(scope, eq(botRun.status, 'running'), eq(botRun.stop_requested, false)))
-  const cancelled = await tx
-    .update(botRun)
-    .set({
-      status: 'stopped',
-      finished_at: sql`clock_timestamp()`,
-      updated_at: sql`clock_timestamp()`,
-    })
-    .where(and(scope, eq(botRun.status, 'queued')))
-    .returning()
-  cancelled.sort((left, right) => (left.conversation_id ?? '').localeCompare(right.conversation_id ?? ''))
-  for (const run of cancelled) {
-    await writeRunState(tx, run)
-    await settleBotRelay(tx, run)
-  }
-}
-
-/**
- * 停止待领取的运行，或设置执行进程下一次续租可读的停止标记。
- * @param tx 保持会话权限及任务更新原子性的事务。
- * @param runId 当前可管理的运行。
- * @param actorId 发起停止的用户。
- * @param resetTask 是否将尚未启动的关联任务转入等待；取消任务时关闭。
- * @returns 已更新的运行；已结束或不存在时返回 null。
- */
-export async function requestBotRunStop(tx: BotRunTransaction, runId: string, actorId: string, resetTask = true) {
-  const [run] = await tx
-    .update(botRun)
-    .set({
-      status: sql`case when ${botRun.status} = 'queued' then 'stopped' else ${botRun.status} end`,
-      stop_requested: true,
-      finished_at: sql`case when ${botRun.status} = 'queued' then clock_timestamp() else ${botRun.finished_at} end`,
-      updated_at: sql`clock_timestamp()`,
-    })
-    .where(and(eq(botRun.id, runId), inArray(botRun.status, ['queued', 'running'])))
-    .returning()
-  if (!run) return null
-  if (run.status === 'stopped' && run.task_id && resetTask) {
+  if (!updated) return null
+  if (outcome.usage) await addBotDailyUsage(tx, updated, outcome.usage)
+  if (updated.routine_id) {
     await tx
-      .update(botTask)
+      .update(botRoutine)
       .set({
-        status: 'waiting',
-        wait_reason: 'stopped',
-        version: sql`${botTask.version} + 1`,
+        last_status: outcome.status,
+        last_run_at: sql`clock_timestamp()`,
         updated_at: sql`clock_timestamp()`,
       })
-      .where(
-        and(
-          eq(botTask.id, run.task_id),
-          eq(botTask.team_id, run.team_id),
-          eq(botTask.executor_bot_id, run.bot_id),
-          eq(botTask.input_version, run.input_version),
-          eq(botTask.blocked, false),
-          inArray(botTask.status, ['pending', 'waiting', 'in_progress']),
-        ),
-      )
+      .where(and(eq(botRoutine.id, updated.routine_id), eq(botRoutine.team_id, updated.team_id)))
   }
-  await writeRunState(tx, run, actorId)
-  return run
+  await notifyBotStream(tx, {
+    type: 'run',
+    teamId: updated.team_id,
+    chatId: updated.chat_id,
+    runId: updated.id,
+    status: updated.status,
+  })
+  return updated
+}
+
+async function cancelApprovalsForRuns(tx: BotRunTransaction, teamId: string, runIds: string[]) {
+  if (runIds.length === 0) return
+  const cancelled = await tx
+    .update(botApproval)
+    .set({
+      status: 'cancelled',
+      decided_at: sql`clock_timestamp()`,
+      updated_at: sql`clock_timestamp()`,
+    })
+    .where(and(eq(botApproval.team_id, teamId), inArray(botApproval.run_id, runIds), eq(botApproval.status, 'pending')))
+    .returning({ id: botApproval.id, chatId: botApproval.chat_id, rowId: botApproval.row_id })
+  for (const item of cancelled) {
+    const [updatedRow] = await tx
+      .update(botChatRow)
+      .set({
+        updated_seq: sql`nextval('app.bot_chat_row_updated_seq')`,
+        body: sql`${botChatRow.body} || '{"status":"cancelled"}'::jsonb`,
+        updated_at: sql`clock_timestamp()`,
+      })
+      .where(and(eq(botChatRow.id, item.rowId), eq(botChatRow.team_id, teamId)))
+      .returning({ updatedSeq: botChatRow.updated_seq })
+    await notifyBotStream(tx, {
+      type: 'approval',
+      teamId,
+      chatId: item.chatId,
+      approvalId: item.id,
+      rowId: item.rowId,
+      ...(updatedRow ? { updatedSeq: updatedRow.updatedSeq } : {}),
+      status: 'cancelled',
+    })
+  }
 }
 
 /**
- * 在成员退出时停止由其在当前团队触发的运行。
- * @param tx 提交成员状态变更的事务。
- * @param teamId 退出的团队。
- * @param userId 失去团队权限的运行触发人。
- * @param actorId 处理成员变更的操作者。
- * @returns 所有在途运行处理后结束；正执行的运行在续租时取消。
+ * 停止指定运行（支持队列中、等待审批或运行中），并联动取消其挂起审批与子代理。
+ * @param tx 业务事务。
+ * @param teamId 所属团队。
+ * @param runId 待停止的运行标识。
+ * @returns 更新后的运行状态；找不到返回 null。
  */
-export async function stopBotRunsForTriggerUser(
+export async function stopSingleBotRun(
   tx: BotRunTransaction,
   teamId: string,
-  userId: string,
-  actorId: string,
-) {
-  const rows = await tx
-    .select({ id: botRun.id })
+  runId: string,
+): Promise<{ id: string; status: string } | null> {
+  const [target] = await tx
+    .select()
+    .from(botRun)
+    .where(and(eq(botRun.id, runId), eq(botRun.team_id, teamId)))
+    .for('update')
+  if (!target) return null
+  if (!ACTIVE_RUN_STATUSES.includes(target.status as (typeof ACTIVE_RUN_STATUSES)[number])) {
+    return { id: target.id, status: target.status }
+  }
+
+  // 同时停止由该运行派生的未完成子代理
+  const childRuns = await tx
+    .select({ id: botRun.id, status: botRun.status, chatId: botRun.chat_id })
     .from(botRun)
     .where(
       and(
         eq(botRun.team_id, teamId),
-        eq(botRun.trigger_user_id, userId),
-        inArray(botRun.status, ['queued', 'running']),
+        eq(botRun.parent_run_id, target.id),
+        inArray(botRun.status, [...ACTIVE_RUN_STATUSES]),
       ),
     )
-    .orderBy(asc(botRun.conversation_id), asc(botRun.id))
     .for('update')
-  for (const run of rows) await requestBotRunStop(tx, run.id, actorId)
+  const allIds = [target.id, ...childRuns.map((child) => child.id)]
+  await cancelApprovalsForRuns(tx, teamId, allIds)
+
+  const instantStopIds = [target, ...childRuns]
+    .filter((item) => item.status === 'queued' || item.status === 'waiting_approval')
+    .map((item) => item.id)
+  if (instantStopIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({
+        status: 'stopped',
+        stop_requested: true,
+        pending_state: null,
+        lease_owner: null,
+        lease_until: null,
+        finished_at: sql`clock_timestamp()`,
+        updated_at: sql`clock_timestamp()`,
+      })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, instantStopIds)))
+  }
+
+  const runningIds = [target, ...childRuns].filter((item) => item.status === 'running').map((item) => item.id)
+  if (runningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({ stop_requested: true, updated_at: sql`clock_timestamp()` })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, runningIds)))
+  }
+
+  const finalStatus = target.status === 'running' ? 'running' : 'stopped'
+  await notifyBotStream(tx, {
+    type: 'run',
+    teamId,
+    chatId: target.chat_id,
+    runId: target.id,
+    status: finalStatus,
+  })
+  return { id: target.id, status: finalStatus }
+}
+
+/**
+ * 停用、删除 Bot 或模型连接失效时，停止该 Bot 的全部活跃运行及待审批项。
+ * @param tx 业务事务。
+ * @param teamId 所属团队。
+ * @param botId 目标 Bot 标识。
+ * @returns 已停止和已标记停止的运行处理完成。
+ */
+export async function stopRunsForBot(tx: BotRunTransaction, teamId: string, botId: string): Promise<void> {
+  const rows = await tx
+    .select({ id: botRun.id, chatId: botRun.chat_id, status: botRun.status })
+    .from(botRun)
+    .where(and(eq(botRun.team_id, teamId), eq(botRun.bot_id, botId), inArray(botRun.status, [...ACTIVE_RUN_STATUSES])))
+    .for('update')
+  if (rows.length === 0) return
+
+  await cancelApprovalsForRuns(
+    tx,
+    teamId,
+    rows.map((row) => row.id),
+  )
+
+  const nonRunningIds = rows.filter((row) => row.status !== 'running').map((row) => row.id)
+  if (nonRunningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({
+        status: 'stopped',
+        stop_requested: true,
+        pending_state: null,
+        finished_at: sql`clock_timestamp()`,
+        updated_at: sql`clock_timestamp()`,
+      })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, nonRunningIds)))
+  }
+
+  const runningIds = rows.filter((row) => row.status === 'running').map((row) => row.id)
+  if (runningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({ stop_requested: true, updated_at: sql`clock_timestamp()` })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, runningIds)))
+  }
+
+  for (const row of rows) {
+    await notifyBotStream(tx, {
+      type: 'run',
+      teamId,
+      chatId: row.chatId,
+      runId: row.id,
+      status: row.status === 'running' ? 'running' : 'stopped',
+    })
+  }
+}
+
+/**
+ * 成员被停用时，立即中止其触发的所有未完成 Bot 运行与待审批操作。
+ * @param tx 团队成员状态变更事务。
+ * @param teamId 所属团队。
+ * @param triggerUserId 被停用的成员标识。
+ * @param _actorId 发起变更的管理员标识（保留用于签名兼容）。
+ * @returns 同事务内完成清理。
+ */
+export async function stopBotRunsForTriggerUser(
+  tx: BotRunTransaction,
+  teamId: string,
+  triggerUserId: string,
+  _actorId: string,
+): Promise<void> {
+  const rows = await tx
+    .select({ id: botRun.id, chatId: botRun.chat_id, status: botRun.status })
+    .from(botRun)
+    .where(
+      and(
+        eq(botRun.team_id, teamId),
+        eq(botRun.trigger_user_id, triggerUserId),
+        inArray(botRun.status, [...ACTIVE_RUN_STATUSES]),
+      ),
+    )
+    .for('update')
+  if (rows.length === 0) return
+
+  await cancelApprovalsForRuns(
+    tx,
+    teamId,
+    rows.map((row) => row.id),
+  )
+
+  const nonRunningIds = rows.filter((row) => row.status !== 'running').map((row) => row.id)
+  if (nonRunningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({
+        status: 'stopped',
+        stop_requested: true,
+        pending_state: null,
+        finished_at: sql`clock_timestamp()`,
+        updated_at: sql`clock_timestamp()`,
+      })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, nonRunningIds)))
+  }
+
+  const runningIds = rows.filter((row) => row.status === 'running').map((row) => row.id)
+  if (runningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({ stop_requested: true, updated_at: sql`clock_timestamp()` })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, runningIds)))
+  }
+
+  // 同时停用该成员创建的自动化任务
+  await tx
+    .update(botRoutine)
+    .set({ enabled: false, updated_at: sql`clock_timestamp()` })
+    .where(and(eq(botRoutine.team_id, teamId), eq(botRoutine.created_by, triggerUserId), eq(botRoutine.enabled, true)))
+}
+
+/**
+ * 回收已过期租约的 Bot 运行与超时的非阻塞审批卡；由后台 Worker 周期调用。
+ * @param db 平台数据库连接。
+ * @param resumeLimit 进程意外中断后最多自动重排队次数。
+ * @returns 回收统计。
+ */
+export async function reconcileExpiredBotRuns(
+  db: Database,
+  resumeLimit: number,
+): Promise<{
+  requeuedRuns: number
+  failedRuns: number
+  expiredApprovals: number
+}> {
+  let requeuedRuns = 0
+  let failedRuns = 0
+  let expiredApprovals = 0
+
+  await db.transaction(async (tx) => {
+    const staleRuns = await tx
+      .select()
+      .from(botRun)
+      .where(and(eq(botRun.status, 'running'), lte(botRun.lease_until, sql`clock_timestamp()`)))
+      .orderBy(asc(botRun.lease_until))
+      .limit(20)
+      .for('update', { skipLocked: true })
+
+    for (const run of staleRuns) {
+      if (run.stop_requested) {
+        await tx
+          .update(botRun)
+          .set({
+            status: 'stopped',
+            lease_owner: null,
+            lease_until: null,
+            pending_state: null,
+            finished_at: sql`clock_timestamp()`,
+            updated_at: sql`clock_timestamp()`,
+          })
+          .where(eq(botRun.id, run.id))
+        await notifyBotStream(tx, {
+          type: 'run',
+          teamId: run.team_id,
+          chatId: run.chat_id,
+          runId: run.id,
+          status: 'stopped',
+        })
+        continue
+      }
+
+      if (run.resume_count < resumeLimit) {
+        await tx
+          .update(botRun)
+          .set({
+            status: 'queued',
+            lease_owner: null,
+            lease_until: null,
+            resume_count: run.resume_count + 1,
+            updated_at: sql`clock_timestamp()`,
+          })
+          .where(eq(botRun.id, run.id))
+        requeuedRuns += 1
+        await notifyBotStream(tx, {
+          type: 'run',
+          teamId: run.team_id,
+          chatId: run.chat_id,
+          runId: run.id,
+          status: 'queued',
+        })
+      } else {
+        await tx
+          .update(botRun)
+          .set({
+            status: 'failed',
+            failure_kind: 'execution_interrupted',
+            failure_message: 'Bot 执行进程租约超时且达到重试上限，运行已终止。',
+            lease_owner: null,
+            lease_until: null,
+            pending_state: null,
+            finished_at: sql`clock_timestamp()`,
+            updated_at: sql`clock_timestamp()`,
+          })
+          .where(eq(botRun.id, run.id))
+        failedRuns += 1
+        await notifyBotStream(tx, {
+          type: 'run',
+          teamId: run.team_id,
+          chatId: run.chat_id,
+          runId: run.id,
+          status: 'failed',
+        })
+      }
+    }
+
+    // 处理已超时的待审批项：将审批卡置为 expired，并将等待该审批的运行重新入队（带上超时拒绝结果让模型收尾）
+    const staleApprovals = await tx
+      .select()
+      .from(botApproval)
+      .where(and(eq(botApproval.status, 'pending'), lte(botApproval.expires_at, sql`clock_timestamp()`)))
+      .orderBy(asc(botApproval.expires_at))
+      .limit(20)
+      .for('update', { skipLocked: true })
+
+    for (const approval of staleApprovals) {
+      await tx
+        .update(botApproval)
+        .set({
+          status: 'expired',
+          decided_at: sql`clock_timestamp()`,
+          updated_at: sql`clock_timestamp()`,
+        })
+        .where(eq(botApproval.id, approval.id))
+      const [updatedRow] = await tx
+        .update(botChatRow)
+        .set({
+          updated_seq: sql`nextval('app.bot_chat_row_updated_seq')`,
+          body: sql`${botChatRow.body} || '{"status":"expired"}'::jsonb`,
+          updated_at: sql`clock_timestamp()`,
+        })
+        .where(and(eq(botChatRow.id, approval.row_id), eq(botChatRow.team_id, approval.team_id)))
+        .returning({ updatedSeq: botChatRow.updated_seq })
+      await tx
+        .update(botRun)
+        .set({
+          status: 'queued',
+          pending_state: sql`coalesce(${botRun.pending_state}, '{}'::jsonb) || ${JSON.stringify({
+            approvalResolution: { approvalId: approval.id, decision: 'expired', note: '审批超时未确认，操作未执行。' },
+          })}::jsonb`,
+          updated_at: sql`clock_timestamp()`,
+        })
+        .where(and(eq(botRun.id, approval.run_id), eq(botRun.status, 'waiting_approval')))
+      expiredApprovals += 1
+      await notifyBotStream(tx, {
+        type: 'approval',
+        teamId: approval.team_id,
+        chatId: approval.chat_id,
+        approvalId: approval.id,
+        rowId: approval.row_id,
+        ...(updatedRow ? { updatedSeq: updatedRow.updatedSeq } : {}),
+        status: 'expired',
+      })
+    }
+  })
+
+  return { requeuedRuns, failedRuns, expiredApprovals }
+}
+
+/**
+ * 停止指定会话中所有的未完成运行和待审批项（如归档或软删除群聊时）。
+ * @param tx 业务事务。
+ * @param teamId 所属团队。
+ * @param chatId 目标会话标识。
+ * @returns 处理完成。
+ */
+export async function stopRunsForChat(tx: BotRunTransaction, teamId: string, chatId: string): Promise<void> {
+  const rows = await tx
+    .select({ id: botRun.id, status: botRun.status })
+    .from(botRun)
+    .where(
+      and(eq(botRun.team_id, teamId), eq(botRun.chat_id, chatId), inArray(botRun.status, [...ACTIVE_RUN_STATUSES])),
+    )
+    .for('update')
+  if (rows.length === 0) return
+
+  await cancelApprovalsForRuns(
+    tx,
+    teamId,
+    rows.map((row) => row.id),
+  )
+
+  const nonRunningIds = rows.filter((row) => row.status !== 'running').map((row) => row.id)
+  if (nonRunningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({
+        status: 'stopped',
+        stop_requested: true,
+        pending_state: null,
+        finished_at: sql`clock_timestamp()`,
+        updated_at: sql`clock_timestamp()`,
+      })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, nonRunningIds)))
+  }
+  const runningIds = rows.filter((row) => row.status === 'running').map((row) => row.id)
+  if (runningIds.length > 0) {
+    await tx
+      .update(botRun)
+      .set({ stop_requested: true, updated_at: sql`clock_timestamp()` })
+      .where(and(eq(botRun.team_id, teamId), inArray(botRun.id, runningIds)))
+  }
+  await tx
+    .update(botChat)
+    .set({ updated_at: sql`clock_timestamp()` })
+    .where(and(eq(botChat.id, chatId), eq(botChat.team_id, teamId)))
 }

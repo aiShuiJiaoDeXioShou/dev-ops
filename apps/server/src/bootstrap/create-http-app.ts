@@ -1,4 +1,3 @@
-import { registerBotRunTokenHttp } from '../modules/bots/bots.run-token-http.ts'
 import Fastify from 'fastify'
 import swagger from '@fastify/swagger'
 import swaggerUi from '@fastify/swagger-ui'
@@ -41,14 +40,14 @@ import { botMcpServerRoutes } from '../modules/bots/bots.mcp-servers.routes.ts'
 import { teamBotContextRoutes } from '../modules/bots/bots.team-context.ts'
 import { botUsageRoutes } from '../modules/bots/bots.usage.routes.ts'
 import { botPromptTemplateRoutes } from '../modules/bots/bots.prompt-templates.ts'
-import { botRelayRoutes } from '../modules/collaboration/bot-relay.routes.ts'
-import { botConversationsRoutes } from '../modules/collaboration/bot-conversations.routes.ts'
-import { createBotConversationsService } from '../modules/collaboration/bot-conversations.service.ts'
-import { createBotGroupsService } from '../modules/collaboration/bot-groups.service.ts'
-import { workTagRoutes } from '../modules/collaboration/work-tags.routes.ts'
-import { createWorkTagsService } from '../modules/collaboration/work-tags.service.ts'
-import { botTaskRoutes } from '../modules/tasks/bot-tasks.routes.ts'
-import { createBotTasksService } from '../modules/tasks/bot-tasks.service.ts'
+import { botChatsRoutes } from '../modules/bots/bots.chat.routes.ts'
+import { createBotChatsService } from '../modules/bots/bots.chat.service.ts'
+import { botStreamRoutes } from '../modules/bots/bots.stream.routes.ts'
+import { createBotStreamHub } from '../modules/bots/bots.stream.ts'
+import { botApprovalsRoutes } from '../modules/bots/bots.approvals.routes.ts'
+import { createBotApprovalsService } from '../modules/bots/bots.approvals.service.ts'
+import { botRoutinesRoutes } from '../modules/bots/bots.routines.routes.ts'
+import { createBotRoutinesService } from '../modules/bots/bots.routines.service.ts'
 import { createBotConnectionsService } from '../modules/bots/bots.connections.service.ts'
 import { createBotLoginService } from '../modules/bots/bots.login.service.ts'
 import { createSecretCipher } from '../modules/configuration/configuration.crypto.ts'
@@ -69,7 +68,7 @@ declare module 'fastify' {
  * 组装 HTTP 应用和数据库连接池，不监听端口或自动执行迁移。
  * @param config 已校验的配置，默认从进程环境加载。
  * @returns 可监听端口或使用 inject 测试的 Fastify 实例，db 提供 Drizzle 查询入口。
- * @remarks 数据库按需连接；调用 app.close() 会关闭连接池，数据库故障不影响存活接口。
+ * @remarks 数据库按需连接；调用 app.close() 会关闭连接池与 SSE 监听连接。
  * @throws 配置校验失败时抛出错误。
  */
 export function createHttpApp(
@@ -82,7 +81,6 @@ export function createHttpApp(
     githubUserFetcher?: typeof fetch
     /** 流水线 Git 凭据签发提供者；集成测试可注入替身，避免依赖本机 Git 登录态。 */
     pipelineCredentials?: PipelineCredentialProvider
-    botDelegation?: BotDelegation
   } = {},
 ) {
   const app = Fastify({
@@ -107,12 +105,14 @@ export function createHttpApp(
       log: (message, context) => app.log.warn(context ?? {}, message),
     },
   )
+  const streamHub = createBotStreamHub(services.database.db, (message, context) => app.log.warn(context ?? {}, message))
+
   app.decorate('db', services.database.db)
   app.decorate('auth', services.auth)
   app.decorate('tokenService', services.tokens)
-  app.decorate('botDelegation', options.botDelegation ?? null)
-  registerBotRunTokenHttp(app)
+  app.decorate('botDelegation', null)
   app.addHook('onClose', async () => {
+    await streamHub.close()
     await services.close()
   })
 
@@ -127,8 +127,7 @@ export function createHttpApp(
 
   const idempotency = createIdempotencyHooks({
     db: services.database.db,
-    getUserId: async (headers) =>
-      (await resolveActor(services.auth, services.tokens, headers, options.botDelegation))?.user.id ?? null,
+    getUserId: async (headers) => (await resolveActor(services.auth, services.tokens, headers))?.user.id ?? null,
   })
   app.addHook('preHandler', idempotency.preHandler)
   app.addHook('onSend', idempotency.onSend)
@@ -147,11 +146,15 @@ export function createHttpApp(
     app.register(swaggerUi, { routePrefix: '/docs' })
   }
 
-  app.register(botMemoryRoutes, { prefix: '/api/v1', service: createBotMemoryService(services.database.db) })
-  app.register(botsRoutes, { prefix: '/api/v1', service: createBotsService(services.database.db) })
   const botCipher = config.GIT_CREDENTIAL_ENCRYPTION_KEY
     ? createSecretCipher(config.GIT_CREDENTIAL_ENCRYPTION_KEY)
     : null
+  const botChatsService = createBotChatsService(services.database.db, services.attachments.getPolicy())
+  const botRoutinesService = createBotRoutinesService(services.database.db, botChatsService)
+  const botApprovalsService = createBotApprovalsService(services.database.db)
+
+  app.register(botMemoryRoutes, { prefix: '/api/v1', service: createBotMemoryService(services.database.db) })
+  app.register(botsRoutes, { prefix: '/api/v1', service: createBotsService(services.database.db) })
   app.register(botConnectionsRoutes, {
     prefix: '/api/v1',
     connections: createBotConnectionsService(services.database.db, botCipher),
@@ -165,15 +168,10 @@ export function createHttpApp(
   app.register(teamBotContextRoutes, { prefix: '/api/v1', db: services.database.db })
   app.register(botUsageRoutes, { prefix: '/api/v1', db: services.database.db })
   app.register(botPromptTemplateRoutes, { prefix: '/api/v1', db: services.database.db })
-  const relayLimits = { hop: config.BOT_RELAY_HOP_LIMIT, reply: config.BOT_RELAY_REPLY_LIMIT }
-  app.register(botRelayRoutes, { prefix: '/api/v1', db: services.database.db, limits: relayLimits })
-  app.register(botConversationsRoutes, {
-    prefix: '/api/v1',
-    service: createBotConversationsService(services.database.db, relayLimits, services.attachments.getPolicy()),
-    groups: createBotGroupsService(services.database.db),
-  })
-  app.register(workTagRoutes, { prefix: '/api/v1', service: createWorkTagsService(services.database.db) })
-  app.register(botTaskRoutes, { prefix: '/api/v1', service: createBotTasksService(services.database.db) })
+  app.register(botChatsRoutes, { prefix: '/api/v1', service: botChatsService })
+  app.register(botStreamRoutes, { prefix: '/api/v1', db: services.database.db, streamHub })
+  app.register(botApprovalsRoutes, { prefix: '/api/v1', service: botApprovalsService })
+  app.register(botRoutinesRoutes, { prefix: '/api/v1', service: botRoutinesService })
   app.register(healthRoutes, { prefix: '/api/v1', checkDatabase: services.database.check })
   app.register(identityAuthRoutes, { prefix: '/api/v1', auth: services.auth, origin: config.APP_ORIGIN })
   app.register(identityTeamRoutes, { prefix: '/api/v1', auth: services.auth, service: services.identity })

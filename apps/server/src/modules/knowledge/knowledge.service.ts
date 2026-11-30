@@ -3,7 +3,6 @@ import type { Database } from '../../platform/database/client.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { ApiError } from '../../platform/http/errors.ts'
 import { validatePage } from '../../platform/http/pagination.ts'
-import { platformBotSkills } from '../bots/bots.platform-skills/index.ts'
 import { appendActivity, listActivities } from '../collaboration/collaboration.service.ts'
 import { isActiveTeamMember } from '../identity/identity.repository.ts'
 import { requireTeamMember, type SessionUser } from '../identity/identity.session.ts'
@@ -100,40 +99,22 @@ export function createKnowledgeService(deps: KnowledgeServiceDeps) {
     validatePage(page, pageSize)
     const category = query.category === undefined ? undefined : validateSkillCategory(query.category)
     const search = query.search?.trim()
-    const term = search?.toLowerCase()
-    const includePlatform = query.source !== 'team' && query.enabled !== false
-    const builtins = includePlatform
-      ? platformBotSkills.filter(
-          (item) =>
-            (!category || item.category === category) &&
-            (!term || [item.name, item.identifier, item.summary].some((value) => value.toLowerCase().includes(term))),
-        )
-      : []
     const offset = (page - 1) * pageSize
-    const listed = builtins.slice(offset, offset + pageSize).map((item) => ({
-      ...item,
-      source: 'platform' as const,
-      fileCount: 0,
-      enabled: true,
-      version: 1,
-      contentVersion: '1.0.0',
-      updatedAt: new Date(0).toISOString(),
-    }))
-    const result =
-      query.source === 'platform'
-        ? { items: [], total: 0 }
-        : await findSkills(db, teamId, {
-            search: search ? escapeLikeTerm(search) : undefined,
-            category,
-            enabled: query.enabled,
-            offset: Math.max(0, offset - builtins.length),
-            limit: pageSize - listed.length,
-          })
+    if (query.source === 'platform') {
+      return { items: [], page, pageSize, total: 0 }
+    }
+    const result = await findSkills(db, teamId, {
+      search: search ? escapeLikeTerm(search) : undefined,
+      category,
+      enabled: query.enabled,
+      offset,
+      limit: pageSize,
+    })
     const configured = result.items.map((row) => ({
       ...toSkillListItem(row),
-      conflictsWithPlatform: platformBotSkills.some(({ identifier }) => identifier === row.identifier),
+      conflictsWithPlatform: false,
     }))
-    return { items: [...listed, ...configured], page, pageSize, total: builtins.length + result.total }
+    return { items: configured, page, pageSize, total: result.total }
   }
 
   /**
