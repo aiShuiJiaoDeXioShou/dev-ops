@@ -8,7 +8,7 @@ import { CommentList } from './comment-list'
 
 it('评论渲染 Markdown 标题、列表和链接，并过滤危险链接', async () => {
   server.use(
-    http.get('*/api/v1/requirements/:id/comments', () =>
+    http.get('*/api/v1/work-items/:id/comments', () =>
       success({
         items: [
           {
@@ -28,7 +28,7 @@ it('评论渲染 Markdown 标题、列表和链接，并过滤危险链接', asy
   )
   render(
     <QueryClientProvider client={createQueryClient()}>
-      <CommentList target="requirement" targetId="req-1" />
+      <CommentList target="work_item" targetId="item-1" />
     </QueryClientProvider>,
   )
   expect(await screen.findByRole('heading', { name: '实现说明' })).toBeVisible()

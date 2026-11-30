@@ -1,5 +1,5 @@
 import { RequestError } from '@dev-ops/api-client'
-import type { UploadedAttachment } from '../model/types'
+import type { AttachmentKind, AttachmentStage, UploadedAttachment } from '../model/types'
 
 /** 附件上传独立超时；覆盖 50 MB 文件，不继承 api-client 的 15 秒业务超时。 */
 export const ATTACHMENT_UPLOAD_TIMEOUT_MS = 120_000
@@ -34,6 +34,10 @@ export interface AttachmentUploadHandle {
 type UploadAttachmentInput = ({ projectId: string } | { conversationId: string }) & {
   /** 用户选择的本地文件。 */
   file: File
+  /** 附件阶段；未传时由服务端按 context 处理。 */
+  stage?: AttachmentStage
+  /** 附件类别；未传时由服务端按 MIME 或扩展名推断。 */
+  kind?: AttachmentKind
   /** 超时毫秒数；测试可注入更短的值。 */
   timeoutMs?: number
 }
@@ -102,6 +106,8 @@ export function uploadAttachment(input: UploadAttachmentInput): AttachmentUpload
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name))
     xhr.setRequestHeader('X-File-Type', file.type || 'application/octet-stream')
+    if (input.stage) xhr.setRequestHeader('X-Attachment-Stage', input.stage)
+    if (input.kind) xhr.setRequestHeader('X-Attachment-Kind', input.kind)
     xhr.upload.onprogress = (event) => {
       if (!event.lengthComputable || event.total <= 0) return
       notifyProgress(Math.min(100, Math.round((event.loaded / event.total) * 100)))

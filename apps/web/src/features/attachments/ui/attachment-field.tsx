@@ -18,7 +18,7 @@ import { describeAttachmentError } from '../lib/errors'
 import { formatFileSize, truncateFileName } from '../lib/display'
 import { hasUnfinishedAttachments } from '../lib/pending'
 import { isUploadAborted, uploadAttachment, type AttachmentUploadHandle } from '../lib/upload'
-import type { PendingAttachment } from '../model/types'
+import type { AttachmentKind, AttachmentStage, PendingAttachment } from '../model/types'
 import { AttachmentPreviewButton } from './attachment-preview'
 
 /** 同时上传的文件数上限；避免一次选择多个大文件时抢占带宽并拖慢整体反馈。 */
@@ -49,6 +49,10 @@ export type AttachmentFieldProps = (
   disabledReason?: string
   /** 编辑场景：提示移除已保存附件会在保存后生效。 */
   editing?: boolean
+  /** 附件阶段，仅项目事项上传生效。 */
+  stage?: AttachmentStage
+  /** 附件类别，未指定时由服务端自动推断。 */
+  kind?: AttachmentKind
 }
 
 /**
@@ -78,6 +82,8 @@ export function AttachmentField({
   error,
   disabledReason = '当前状态不可修改附件，已有附件仍可在详情中下载。',
   editing = false,
+  stage,
+  kind,
 }: AttachmentFieldProps) {
   const policy = useAttachmentPolicy()
   const [limitError, setLimitError] = useState('')
@@ -141,7 +147,9 @@ export function AttachmentField({
    * @param file 本地文件。
    */
   const startUpload = (clientId: string, file: File) => {
-    const handle = uploadAttachment(conversationId === undefined ? { projectId, file } : { conversationId, file })
+    const handle = uploadAttachment(
+      conversationId === undefined ? { projectId, file, stage, kind } : { conversationId, file },
+    )
     handlesRef.current.set(clientId, handle)
     handle.onProgress((progress) => patchRow(clientId, { progress }))
     handle.promise

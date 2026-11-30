@@ -7,7 +7,11 @@ import { Button } from '@/shared/ui/controls/button'
 import { Textarea } from '@/shared/ui/controls/textarea'
 import type { CollabTarget } from '../api/queries'
 
-/** 追加评论；浏览者由服务端拒绝，表单保留未提交内容。 */
+/**
+ * 追加事项评论；浏览者由服务端拒绝，表单在失败时保留未提交内容。
+ * @param props 协作目标类型、事项 ID 与只读标记。
+ * @returns 评论输入框与发送按钮。
+ */
 export function CommentForm({
   target,
   targetId,
@@ -22,13 +26,7 @@ export function CommentForm({
   const [error, setError] = useState('')
   const mutation = useMutation({
     mutationFn: () =>
-      target === 'requirement'
-        ? apiClient.addRequirementComment(
-            targetId,
-            { bodyMarkdown: body.trim() },
-            { idempotencyKey: createIdempotencyKey() },
-          )
-        : apiClient.addBugComment(targetId, { bodyMarkdown: body.trim() }, { idempotencyKey: createIdempotencyKey() }),
+      apiClient.addWorkItemComment(targetId, { bodyMarkdown: body.trim() }, { idempotencyKey: createIdempotencyKey() }),
     onSuccess: async () => {
       setBody('')
       await queryClient.invalidateQueries({ queryKey: ['collaboration', 'comments', target, targetId] })

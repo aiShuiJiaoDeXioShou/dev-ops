@@ -2,30 +2,27 @@ import type { QueryClient } from '@tanstack/react-query'
 import { RequestError, type ApiBody } from '@dev-ops/api-client'
 import { apiClient } from '@/shared/api/client'
 
-type Update =
-  | { kind: 'requirement'; id: string; body: ApiBody<'/api/v1/requirements/{requirementId}/update', 'post'> }
-  | { kind: 'bug'; id: string; body: ApiBody<'/api/v1/bugs/{bugId}/update', 'post'> }
+type WorkItemUpdate = {
+  id: string
+  body: ApiBody<'/api/v1/work-items/{workItemId}/update', 'post'>
+}
 
 /**
- * 保存详情中的局部编辑并同步详情、列表及操作记录。
+ * 保存事项详情中的局部编辑并同步详情、列表及操作记录缓存。
  * @param client 当前应用的查询缓存。
- * @param update 事项类型、标识、保存时的版本及本次修改字段。
+ * @param update 事项标识、当前版本号及本次修改字段。
  * @returns 事项保存并完成缓存同步后结束的 Promise。
- * @throws 请求或业务校验失败时向编辑器传递错误。版本冲突时同时获取最新详情。
+ * @throws 请求或业务校验失败时向调用方传递错误；版本冲突时自动刷新详情缓存。
  */
-export async function saveWorkItemUpdate(client: QueryClient, update: Update): Promise<void> {
-  const namespace = update.kind === 'bug' ? 'bugs' : 'requirements'
-  const detailKey = [namespace, 'detail', update.id]
+export async function saveWorkItemUpdate(client: QueryClient, update: WorkItemUpdate): Promise<void> {
+  const detailKey = ['work-items', 'detail', update.id]
   try {
-    const result =
-      update.kind === 'bug'
-        ? await apiClient.updateBug(update.id, update.body)
-        : await apiClient.updateRequirement(update.id, update.body)
+    const result = await apiClient.updateWorkItem(update.id, update.body)
     await client.cancelQueries({ queryKey: detailKey })
     client.setQueryData(detailKey, result)
     await Promise.all([
-      client.invalidateQueries({ queryKey: [namespace, 'list', result.data.projectId] }),
-      client.invalidateQueries({ queryKey: ['collaboration', 'activities', update.kind, update.id] }),
+      client.invalidateQueries({ queryKey: ['work-items', 'list', result.data.projectId] }),
+      client.invalidateQueries({ queryKey: ['collaboration', 'activities', 'work_item', update.id] }),
       client.invalidateQueries({ queryKey: ['projects', 'activity'] }),
     ])
   } catch (cause) {

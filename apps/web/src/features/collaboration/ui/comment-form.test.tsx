@@ -11,7 +11,7 @@ describe('CommentForm', () => {
   it('只读角色输入与提交均禁用', () => {
     render(
       <QueryClientProvider client={createQueryClient()}>
-        <CommentForm target="requirement" targetId="req-1" disabled />
+        <CommentForm target="work_item" targetId="item-1" disabled />
       </QueryClientProvider>,
     )
     expect(screen.getByLabelText('追加评论')).toBeDisabled()
@@ -21,7 +21,7 @@ describe('CommentForm', () => {
   it('提交时携带非空 Idempotency-Key', async () => {
     let idempotencyKey = ''
     server.use(
-      http.post('*/api/v1/requirements/req-1/comments', ({ request }) => {
+      http.post('*/api/v1/work-items/item-1/comments', ({ request }) => {
         idempotencyKey = request.headers.get('idempotency-key') ?? ''
         return HttpResponse.json({
           success: true,
@@ -40,7 +40,7 @@ describe('CommentForm', () => {
     )
     render(
       <QueryClientProvider client={createQueryClient()}>
-        <CommentForm target="requirement" targetId="req-1" />
+        <CommentForm target="work_item" targetId="item-1" />
       </QueryClientProvider>,
     )
     await userEvent.type(screen.getByLabelText('追加评论'), '评论')
@@ -51,7 +51,7 @@ describe('CommentForm', () => {
 
   it('提交失败时保留输入并显示业务错误', async () => {
     server.use(
-      http.post('*/api/v1/requirements/req-1/comments', () =>
+      http.post('*/api/v1/work-items/item-1/comments', () =>
         HttpResponse.json({
           success: false,
           code: 'FORBIDDEN',
@@ -62,7 +62,7 @@ describe('CommentForm', () => {
     )
     render(
       <QueryClientProvider client={createQueryClient()}>
-        <CommentForm target="requirement" targetId="req-1" />
+        <CommentForm target="work_item" targetId="item-1" />
       </QueryClientProvider>,
     )
     await userEvent.type(screen.getByLabelText('追加评论'), '需要补充说明')

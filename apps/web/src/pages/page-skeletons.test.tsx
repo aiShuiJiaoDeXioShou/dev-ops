@@ -6,7 +6,7 @@ describe('页面专属骨架屏', () => {
   it.each([
     ['/collaboration', '.collab-layout'],
     ['/projects', '.project-home'],
-    ['/projects/p1/requirements', '.project-header'],
+    ['/projects/p1/items', '.project-header'],
     ['/projects/p1/code', '.project-header'],
     ['/projects/p1/prs', '.project-header'],
     ['/projects/p1/pipelines', '.project-header'],

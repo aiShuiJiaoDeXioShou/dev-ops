@@ -94,7 +94,7 @@ test('[desktop] [mobile] 项目删除确认、回收站清理与恢复', async (
   await expect(settings).toBeHidden()
   await expect(page.getByRole('button', { name: '同名项目项目设置' })).toHaveCount(1)
 
-  await page.goto(`/projects/${projectId}/requirements`)
+  await page.goto(`/projects/${projectId}/items`)
   await expect(page.getByRole('heading', { name: '项目加载失败' })).toBeVisible()
   await page.goto('/projects')
 

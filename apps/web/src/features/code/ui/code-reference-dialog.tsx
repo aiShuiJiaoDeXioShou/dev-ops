@@ -11,13 +11,12 @@ import { Select } from '@/shared/ui/controls/select'
 import { projectRepositoriesQueryOptions } from '../api/queries'
 
 /**
- * 为需求或 Bug 核对、添加或替换 Commit、Issue 或 PR 引用。
+ * 为事项核对、添加或替换 Commit、Issue 或 PR 引用。
  * @param props 项目、目标事项及编辑弹窗的开关与焦点回调。
  * @returns 编辑引用的局部表单，失败时保留填写内容。
  */
 export function CodeReferenceDialog({
   projectId,
-  targetType,
   targetId,
   open,
   onOpenChange,
@@ -25,7 +24,6 @@ export function CodeReferenceDialog({
   reference,
 }: {
   projectId: string
-  targetType: 'requirement' | 'bug'
   targetId: string
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -51,7 +49,7 @@ export function CodeReferenceDialog({
   const mutation = useMutation({
     mutationFn: () =>
       apiClient.createCodeReference(projectId, {
-        targetType,
+        targetType: 'work_item',
         targetId,
         repositoryId,
         objectType,
@@ -59,10 +57,8 @@ export function CodeReferenceDialog({
         ...(reference ? { replaceReferenceId: reference.id } : {}),
       }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: [targetType === 'requirement' ? 'requirements' : 'bugs', 'detail', targetId],
-      })
-      await queryClient.invalidateQueries({ queryKey: ['collaboration', 'activities', targetType, targetId] })
+      await queryClient.invalidateQueries({ queryKey: ['work-items', 'detail', targetId] })
+      await queryClient.invalidateQueries({ queryKey: ['collaboration', 'activities', 'work_item', targetId] })
       showToast(reference ? '引用已更新。' : '引用已添加。', 'success')
       onOpenChange(false)
     },

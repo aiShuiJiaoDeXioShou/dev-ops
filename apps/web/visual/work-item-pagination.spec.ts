@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { apiFixtures, VISUAL_IDS } from './fixtures'
-import { installApiMocks } from './mock-api'
+import { installApiMocks, visualWorkItems } from './mock-api'
 
 function readListFixture(endpoint: string) {
   const fixture = apiFixtures[endpoint]
@@ -19,51 +19,30 @@ function readListFixture(endpoint: string) {
   return { fixture, items }
 }
 
-for (const [resource, label] of [
-  ['requirements', '需求'],
-  ['bugs', 'Bug'],
-]) {
-  test(`[desktop] [mobile] ${label}只在有多页结果时显示分页`, async ({ page }, testInfo) => {
-    const path = `/projects/${VISUAL_IDS.projectId}/${resource}`
-    const endpoint = `/api/v1${path}`
-    const { fixture, items } = readListFixture(endpoint)
-    const countText = `共 ${items.length} 条`
-    await installApiMocks(page)
-    await page.route(
-      (url) => url.pathname === endpoint,
-      (route) => {
-        const { searchParams } = new URL(route.request().url())
-        const currentPage = Number(searchParams.get('page') ?? 1)
-        const pageSize = Number(searchParams.get('pageSize') ?? 20)
-        const start = (currentPage - 1) * pageSize
-        return route.fulfill({
-          json: {
-            ...fixture,
-            data: { items: items.slice(start, start + pageSize), total: items.length, page: currentPage, pageSize },
-          },
-        })
-      },
-    )
+test('[desktop] [mobile] 统一事项只在有多页结果时显示分页', async ({ page }, testInfo) => {
+  const path = `/projects/${VISUAL_IDS.projectId}/items`
+  const items = visualWorkItems
+  const countText = `共 ${items.length} 条`
+  await installApiMocks(page)
 
-    const rows = page.getByRole('table').getByRole('row')
-    await page.goto(path)
-    await expect(rows).toHaveCount(items.length + 1)
-    await expect(page.getByText(countText, { exact: true })).toHaveCount(0)
-    await page.screenshot({ path: testInfo.outputPath('single-page.png') })
+  const rows = page.getByRole('table').getByRole('row')
+  await page.goto(path)
+  await expect(rows).toHaveCount(items.length + 1)
+  await expect(page.getByText(countText, { exact: true })).toHaveCount(0)
+  await page.screenshot({ path: testInfo.outputPath('single-page.png') })
 
-    await page.goto(`${path}?pageSize=${items.length}`)
-    await expect(rows).toHaveCount(items.length + 1)
-    await expect(page.getByText(countText, { exact: true })).toHaveCount(0)
+  await page.goto(`${path}?pageSize=${items.length}`)
+  await expect(rows).toHaveCount(items.length + 1)
+  await expect(page.getByText(countText, { exact: true })).toHaveCount(0)
 
-    await page.goto(`${path}?pageSize=${items.length - 1}`)
-    await expect(page.getByText(countText, { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '下一页' }).click()
-    await expect(rows).toHaveCount(2)
-    await expect(page.getByRole('button', { name: '下一页' })).toBeDisabled()
-    await page.getByRole('button', { name: '上一页' }).click()
-    await expect(rows).toHaveCount(items.length)
-  })
-}
+  await page.goto(`${path}?pageSize=${items.length - 1}`)
+  await expect(page.getByText(countText, { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '下一页' }).click()
+  await expect(rows).toHaveCount(2)
+  await expect(page.getByRole('button', { name: '下一页' })).toBeDisabled()
+  await page.getByRole('button', { name: '上一页' }).click()
+  await expect(rows).toHaveCount(items.length)
+})
 
 const teamPath = `/api/v1/teams/${VISUAL_IDS.teamId}`
 const projectPath = `/projects/${VISUAL_IDS.projectId}`

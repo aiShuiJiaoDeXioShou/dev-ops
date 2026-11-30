@@ -3,8 +3,7 @@
   - text: / PR dev-ops 平台 进行中
   - button "项目设置"
   - tablist "项目功能":
-    - tab "需求"
-    - tab "Bug"
+    - tab "事项"
     - tab "代码"
     - tab "PR" [selected]
     - tab "流水线"

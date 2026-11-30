@@ -53,6 +53,8 @@ export const attachmentHandlers = [
         sizeBytes: body.byteLength,
         contentType: request.headers.get('x-file-type'),
         sha256: 'a'.repeat(64),
+        stage: request.headers.get('x-attachment-stage') === 'verification' ? 'verification' : 'context',
+        kind: request.headers.get('x-attachment-kind') ?? 'other',
         status: 'temp',
         uploadedAt: '2026-11-11T00:00:00.000Z',
       },

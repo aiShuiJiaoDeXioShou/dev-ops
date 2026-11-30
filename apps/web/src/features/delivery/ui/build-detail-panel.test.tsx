@@ -49,6 +49,6 @@ describe('BuildDetailPanel', () => {
     expect(await screen.findByRole('heading', { name: '1.0.0' })).toBeInTheDocument()
     expect(screen.getByText('ci-100')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: '1.0.0' })).toHaveAttribute('href', 'https://test.example.test')
-    expect(screen.getByText(/尚未关联需求或 Bug/)).toBeInTheDocument()
+    expect(screen.getByText(/尚未关联事项/)).toBeInTheDocument()
   })
 })

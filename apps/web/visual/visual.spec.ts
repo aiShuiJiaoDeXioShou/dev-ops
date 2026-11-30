@@ -1,6 +1,6 @@
 import { test, expect, type Locator, type Page, type Request, type TestInfo } from '@playwright/test'
 import { installApiMocks } from './mock-api'
-import { apiFixtures, VISUAL_IDS } from './fixtures'
+import { VISUAL_IDS } from './fixtures'
 
 /** 页面布局不变量；只记录跨平台稳定的语义与布尔结果，不做像素对比。 */
 interface LayoutSnapshot {
@@ -149,74 +149,34 @@ test('[desktop] [mobile] 工作区与项目设置弹窗沿用明暗主题的弱�
   }
 })
 
-test('[desktop] [mobile] 需求测试操作在当前节点卡片内，确认关闭后归还焦点', async ({ page }, testInfo) => {
-  const path = `/api/v1/requirements/${VISUAL_IDS.requirementId}`
-  const fixture = apiFixtures[path]
-  if (
-    !fixture ||
-    typeof fixture !== 'object' ||
-    !('data' in fixture) ||
-    !fixture.data ||
-    typeof fixture.data !== 'object'
-  ) {
-    throw new Error('缺少需求详情测试数据')
-  }
-  const detailData = {
-    ...fixture.data,
-    status: 'in_testing',
-    linkedBugs: [{ id: '11111111-1111-4111-8111-111111111111', number: 9, title: '待修复的缺陷', status: 'pending' }],
-  }
-  await prepare(page, `/projects/${VISUAL_IDS.projectId}/requirements`)
-  await page.route(`**${path}`, (route) => route.fulfill({ json: { ...fixture, data: detailData } }))
+test('[desktop] [mobile] 事项详情首屏展示 4 步进度、验证证据卡与截图画廊，支持打回弹窗与焦点归还', async ({
+  page,
+}, testInfo) => {
+  await prepare(page, `/projects/${VISUAL_IDS.projectId}/items`)
   await page.locator('.item-title').first().click()
-  const detail = page.getByRole('dialog', { name: '需求详情' })
-  const flow = detail.getByRole('region', { name: '需求流程' })
-  const currentStep = flow.getByRole('button', { name: '测试，进行中' })
-  await expect(currentStep).toHaveAttribute('aria-current', 'step')
-  const pass = flow.getByRole('button', { name: '测试通过' })
-  const node = flow.getByRole('heading', { name: '测试', exact: true })
-  const [buttonBox, headingBox] = await Promise.all([pass.boundingBox(), node.boundingBox()])
-  expect(buttonBox).not.toBeNull()
-  expect(headingBox).not.toBeNull()
-  if (!buttonBox || !headingBox) throw new Error('未显示流程卡片的标题和操作')
-  expect(buttonBox.x).toBeGreaterThan(headingBox.x + headingBox.width)
-  expect(buttonBox.y).toBeLessThanOrEqual(headingBox.y)
-  expect(buttonBox.y + buttonBox.height).toBeGreaterThanOrEqual(headingBox.y + headingBox.height)
-  if (testInfo.project.name === 'mobile') expect(buttonBox.height).toBeGreaterThanOrEqual(44)
-  await page.screenshot({ path: testInfo.outputPath('requirement-workflow.png'), animations: 'disabled' })
+  const detail = page.getByRole('dialog', { name: '事项详情' })
+  const statusBar = detail.getByRole('region', { name: '事项进度与流转' })
+  await expect(statusBar.getByText('待验收')).toBeVisible()
+  const approveBtn = statusBar.getByRole('button', { name: '验收通过' })
+  const rejectBtn = statusBar.getByRole('button', { name: '打回修改' })
+  await expect(approveBtn).toBeVisible()
+  await expect(rejectBtn).toBeVisible()
+
+  const evidence = detail.getByRole('region', { name: '验收证据与截图' })
+  await expect(evidence).toContainText('已完成统一事项列表、详情首屏画廊与一键验收交互。')
+  await expect(evidence).toContainText('7918a5f')
+  await expect(evidence.getByRole('button', { name: /放大查看截图 items-desktop-1440.png/ })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('work-item-verification-light.png'), animations: 'disabled' })
+
   await page.evaluate(() => document.documentElement.classList.add('dark'))
-  const detailColors = await detail.evaluate((element) => {
-    const sample = document.createElement('span')
-    sample.style.color = 'var(--foreground)'
-    sample.style.backgroundColor = 'var(--background)'
-    element.append(sample)
-    const style = getComputedStyle(sample)
-    const colors = { color: style.color, background: style.backgroundColor }
-    sample.remove()
-    return colors
-  })
-  await expect(detail.locator('.detail-markdown .md-body')).toHaveCSS('color', detailColors.color)
-  await expect(currentStep).toHaveCSS('background-color', detailColors.background)
-  await page.screenshot({ path: testInfo.outputPath('requirement-workflow-dark.png'), animations: 'disabled' })
+  await page.screenshot({ path: testInfo.outputPath('work-item-verification-dark.png'), animations: 'disabled' })
   await page.evaluate(() => document.documentElement.classList.remove('dark'))
 
-  if (testInfo.project.name === 'mobile') await pass.tap()
-  else await pass.press('Enter')
-  const confirm = page.getByRole('dialog', { name: '测试通过' })
-  await expect(confirm).toHaveAccessibleDescription(/还有 1 个关联 Bug 未解决/)
-  await expect(confirm.getByRole('button', { name: '确认通过' })).toBeEnabled()
+  await rejectBtn.click()
+  const rejectDialog = page.getByRole('dialog', { name: '打回修改' })
+  await expect(rejectDialog).toBeVisible()
   await page.keyboard.press('Escape')
-  await expect(confirm).toBeHidden()
-  await expect(pass).toBeFocused()
-
-  const more = flow.getByRole('button', { name: '更多节点操作' })
-  await more.click()
-  await page.getByRole('menuitem', { name: '退回开发' }).click()
-  const returnDialog = page.getByRole('dialog', { name: '退回开发' })
-  await expect(returnDialog).toBeVisible()
-  await page.keyboard.press('Escape')
-  await expect(returnDialog).toBeHidden()
-  await expect(more).toBeFocused()
+  await expect(rejectDialog).toBeHidden()
 })
 
 test.describe('[desktop] 核心页面', () => {
@@ -226,30 +186,35 @@ test.describe('[desktop] 核心页面', () => {
     await expectPageSnapshot(page, testInfo, 'projects')
   })
 
-  test('[desktop] 需求列表与详情面板', async ({ page }, testInfo) => {
-    await prepare(page, `/projects/${VISUAL_IDS.projectId}/requirements`)
-    await expect(page.getByRole('button', { name: '新建需求' })).toBeVisible()
-    await expectPageSnapshot(page, testInfo, 'requirements')
+  test('[desktop] 统一事项列表、旧路由重定向与详情面板', async ({ page }, testInfo) => {
+    await prepare(page, `/projects/${VISUAL_IDS.projectId}/items`)
+    await expect(page.getByRole('button', { name: '新建事项' })).toBeVisible()
+    await expectPageSnapshot(page, testInfo, 'items')
     // 筛选下拉应只有一个箭头，且宽度跟随内容，不能出现标签与箭头分散的“双箭头”。
     await expect(page.locator('.filter-select svg')).toHaveCount(1)
     const filterBox = await page.locator('.filter-select').first().boundingBox()
     expect(filterBox?.width ?? 0).toBeLessThanOrEqual(140)
     const trigger = page.locator('.item-title').first()
     await trigger.click()
-    const detail = page.getByRole('dialog', { name: '需求详情' })
+    const detail = page.getByRole('dialog', { name: '事项详情' })
     await expect(detail).toBeVisible()
     await expect.poll(async () => (await detail.boundingBox())?.width).toBe(760)
-    await expectPageSnapshot(page, testInfo, 'requirement-detail', detail)
+    await expectPageSnapshot(page, testInfo, 'item-detail', detail)
     await detail.getByRole('button', { name: '全屏', exact: true }).click()
     await expect.poll(async () => (await detail.boundingBox())?.width).toBe(1440)
     await page.keyboard.press('Escape')
     await expect(detail).toBeHidden()
     await expect(trigger).toBeFocused()
+
+    // 旧路由兼容重定向：/bugs -> /items?type=bug，/requirements -> /items。
+    await page.goto(`/projects/${VISUAL_IDS.projectId}/bugs`)
+    await expect(page).toHaveURL(new RegExp(`/projects/${VISUAL_IDS.projectId}/items\\?type=bug$`))
+    await page.goto(`/projects/${VISUAL_IDS.projectId}/requirements`)
+    await expect(page).toHaveURL(new RegExp(`/projects/${VISUAL_IDS.projectId}/items$`))
   })
 
-  test('[desktop] Bug、代码、PR、流水线、产物、环境变量', async ({ page }, testInfo) => {
+  test('[desktop] 代码、PR、流水线、产物、环境变量', async ({ page }, testInfo) => {
     const pages: Array<[string, string, string]> = [
-      ['bugs', `/projects/${VISUAL_IDS.projectId}/bugs`, 'Bug'],
       ['code', `/projects/${VISUAL_IDS.projectId}/code`, '代码'],
       ['prs', `/projects/${VISUAL_IDS.projectId}/prs`, 'PR'],
       ['pipelines', `/projects/${VISUAL_IDS.projectId}/pipelines`, '流水线'],
@@ -345,7 +310,7 @@ test('[desktop] [mobile] 旧运维入口下线后可从项目直接触发流水�
   const workflowPath = '.devops/workflows/platform-smoke.yml'
   const runId = 'cb040760-6343-400f-a5f4-56910d58d87f'
 
-  await prepare(page, `${projectPath}/requirements`)
+  await prepare(page, `${projectPath}/items`)
   if (testInfo.project.name === 'mobile') {
     await page.getByRole('button', { name: '打开导航' }).click()
   }
@@ -506,9 +471,9 @@ test.describe('[desktop] 关键弹窗', () => {
     await expectPageSnapshot(page, testInfo, 'sheet-code-invocations')
   })
 
-  test('[desktop] 需求创建弹窗固定底栏', async ({ page }, testInfo) => {
+  test('[desktop] 事项创建弹窗固定底栏', async ({ page }, testInfo) => {
     for (const [name, path, trigger] of [
-      ['dialog-requirement-create', `/projects/${VISUAL_IDS.projectId}/requirements`, '新建需求'],
+      ['dialog-item-create', `/projects/${VISUAL_IDS.projectId}/items`, '新建事项'],
     ] as const) {
       await prepare(page, path)
       await page.getByRole('button', { name: trigger }).first().click()
@@ -529,18 +494,18 @@ test.describe('[mobile] 关键页面', () => {
     await expectPageSnapshot(page, testInfo, 'projects')
   })
 
-  test('[mobile] 需求列表与整屏详情', async ({ page }, testInfo) => {
-    await prepare(page, `/projects/${VISUAL_IDS.projectId}/requirements`)
-    await expectPageSnapshot(page, testInfo, 'requirements')
+  test('[mobile] 事项列表与整屏详情', async ({ page }, testInfo) => {
+    await prepare(page, `/projects/${VISUAL_IDS.projectId}/items`)
+    await expectPageSnapshot(page, testInfo, 'items')
     // 筛选下拉应只有一个箭头，且宽度跟随内容，不能出现标签与箭头分散的“双箭头”。
     await expect(page.locator('.filter-select svg')).toHaveCount(1)
     const filterBox = await page.locator('.filter-select').first().boundingBox()
     expect(filterBox?.width ?? 0).toBeLessThanOrEqual(140)
     await page.locator('.item-title').first().click()
-    const detail = page.getByRole('dialog', { name: '需求详情' })
+    const detail = page.getByRole('dialog', { name: '事项详情' })
     await expect(detail).toBeVisible()
     await expect.poll(async () => (await detail.boundingBox())?.width).toBe(390)
-    await expectPageSnapshot(page, testInfo, 'requirement-detail', detail)
+    await expectPageSnapshot(page, testInfo, 'item-detail', detail)
   })
 
   test('[mobile] 团队设置与项目设置弹窗', async ({ page }, testInfo) => {

@@ -9,8 +9,7 @@
     "构建产物"
   ],
   "tabs": [
-    "需求",
-    "Bug",
+    "事项",
     "代码",
     "PR",
     "流水线",
@@ -20,7 +19,8 @@
     "审核与发布",
     "全部",
     "开发",
-    "测试"
+    "测试",
+    "生产"
   ],
   "rows": 1,
   "statusTexts": [
@@ -30,7 +30,7 @@
     "可用"
   ],
   "documentOverflow": false,
-  "interactiveCount": 34,
+  "interactiveCount": 33,
   "nonPointerControls": [],
   "smallTargets": [
     "项目",

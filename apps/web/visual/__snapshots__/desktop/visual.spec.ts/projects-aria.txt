@@ -385,16 +385,16 @@
   - textbox "搜索项目"
   - article:
     - link "[audit] 权限测试项目":
-      - /url: /projects/b297c9a0-9503-524a-b1e7-bec5342996c7/requirements
+      - /url: /projects/b297c9a0-9503-524a-b1e7-bec5342996c7/items
     - paragraph: dev-proj-update
     - button "[audit] 权限测试项目项目设置"
     - text: 进行中 管理员
     - link "0 待处理需求":
-      - /url: /projects/b297c9a0-9503-524a-b1e7-bec5342996c7/requirements
+      - /url: /projects/b297c9a0-9503-524a-b1e7-bec5342996c7/items?type=feature
       - strong: "0"
       - text: 待处理需求
     - link "0 待处理 Bug":
-      - /url: /projects/b297c9a0-9503-524a-b1e7-bec5342996c7/bugs
+      - /url: /projects/b297c9a0-9503-524a-b1e7-bec5342996c7/items?type=bug
       - strong: "0"
       - text: 待处理 Bug
     - link "0 待审 PR":
@@ -406,16 +406,16 @@
     - text: 0/0
   - article:
     - link "[audit] 项目-UI-审计":
-      - /url: /projects/76814609-c626-5568-9489-7d25f2d4b376/requirements
+      - /url: /projects/76814609-c626-5568-9489-7d25f2d4b376/items
     - paragraph: "[audit] 用于 UI 审计的临时项目，请勿删除。"
     - button "[audit] 项目-UI-审计项目设置"
     - text: 进行中 管理员
     - link "0 待处理需求":
-      - /url: /projects/76814609-c626-5568-9489-7d25f2d4b376/requirements
+      - /url: /projects/76814609-c626-5568-9489-7d25f2d4b376/items?type=feature
       - strong: "0"
       - text: 待处理需求
     - link "0 待处理 Bug":
-      - /url: /projects/76814609-c626-5568-9489-7d25f2d4b376/bugs
+      - /url: /projects/76814609-c626-5568-9489-7d25f2d4b376/items?type=bug
       - strong: "0"
       - text: 待处理 Bug
     - link "0 待审 PR":
@@ -427,15 +427,15 @@
     - text: 0/0
   - article:
     - link "[audit] dev project":
-      - /url: /projects/ea012525-b981-53de-810f-773c485546b3/requirements
+      - /url: /projects/ea012525-b981-53de-810f-773c485546b3/items
     - button "[audit] dev project项目设置"
     - text: 进行中 开发同学
     - link "0 待处理需求":
-      - /url: /projects/ea012525-b981-53de-810f-773c485546b3/requirements
+      - /url: /projects/ea012525-b981-53de-810f-773c485546b3/items?type=feature
       - strong: "0"
       - text: 待处理需求
     - link "0 待处理 Bug":
-      - /url: /projects/ea012525-b981-53de-810f-773c485546b3/bugs
+      - /url: /projects/ea012525-b981-53de-810f-773c485546b3/items?type=bug
       - strong: "0"
       - text: 待处理 Bug
     - link "0 待审 PR":
@@ -447,16 +447,16 @@
     - text: 0/0
   - article:
     - link "dev-ops 平台":
-      - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/requirements
+      - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/items
     - paragraph: 项目管理与运维平台本体（平台自举测试项目）
     - button "dev-ops 平台项目设置"
     - text: 进行中 管理员
     - link "7 待处理需求":
-      - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/requirements
+      - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/items?type=feature
       - strong: "7"
       - text: 待处理需求
     - link "6 待处理 Bug":
-      - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/bugs
+      - /url: /projects/53d557da-d55b-5985-b44a-db55b313d0f2/items?type=bug
       - strong: "6"
       - text: 待处理 Bug
     - link "0 待审 PR":

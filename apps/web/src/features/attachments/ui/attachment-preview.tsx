@@ -25,6 +25,21 @@ const TEXT_EXTENSIONS = new Set(['txt', 'log', 'md', 'csv', 'tsv', 'json', 'xml'
 type PreviewFile = Pick<AttachmentSummary, 'id' | 'fileName' | 'contentType'>
 type PreviewFormat = { kind: 'image'; mime: string } | { kind: 'pdf' } | { kind: 'text' }
 
+/**
+ * 判断附件是否为可内联渲染的图片，并返回规范化的 MIME 类型。
+ * @param file 附件文件名与记录的媒体类型。
+ * @returns 可渲染图片返回对应 MIME；非图片返回 null。
+ */
+export function resolveImageAttachmentMime({
+  fileName,
+  contentType,
+}: Pick<PreviewFile, 'fileName' | 'contentType'>): string | null {
+  const mime = contentType?.split(';')[0]?.trim().toLowerCase()
+  if (mime && IMAGE_MIMES.has(mime)) return mime
+  const extension = fileName.split('.').at(-1)?.toLowerCase() ?? ''
+  return IMAGE_TYPES.get(extension) ?? null
+}
+
 function previewFormat({ fileName, contentType }: PreviewFile): PreviewFormat | null {
   const mime = contentType?.split(';')[0]?.trim().toLowerCase()
   if (mime === 'application/pdf') return { kind: 'pdf' }

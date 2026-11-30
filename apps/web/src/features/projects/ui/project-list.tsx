@@ -188,7 +188,7 @@ export function ProjectList() {
                 className="project-card clickable-card"
                 onClick={(event) => {
                   if (isNestedInteractiveTarget(event.target)) return
-                  navigate(`/projects/${project.id}/requirements`)
+                  navigate(`/projects/${project.id}/items`)
                 }}
               >
                 <div className="project-card-head">
@@ -196,7 +196,7 @@ export function ProjectList() {
                     <Folder className="size-4" aria-hidden="true" />
                   </span>
                   <div className="project-identity">
-                    <Link className="project-card-title" to={`/projects/${project.id}/requirements`}>
+                    <Link className="project-card-title" to={`/projects/${project.id}/items`}>
                       {project.name}
                     </Link>
                     {project.description && <p className="repo-caption">{project.description}</p>}
@@ -235,11 +235,11 @@ export function ProjectList() {
                   return (
                     <>
                       <div className="project-metrics">
-                        <Link to={`/projects/${project.id}/requirements`}>
+                        <Link to={`/projects/${project.id}/items?type=feature`}>
                           <strong>{summary?.pendingRequirements ?? project.counts.openRequirements}</strong>
                           <span>待处理需求</span>
                         </Link>
-                        <Link to={`/projects/${project.id}/bugs`}>
+                        <Link to={`/projects/${project.id}/items?type=bug`}>
                           <strong>{summary?.pendingBugs ?? project.counts.openBugs}</strong>
                           <span>待处理 Bug</span>
                         </Link>

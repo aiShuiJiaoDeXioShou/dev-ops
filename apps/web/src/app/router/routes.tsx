@@ -9,7 +9,6 @@ import {
   AuthPageSkeleton,
   BotMemoryPageSkeleton,
   BotsPageSkeleton,
-  BugsPageSkeleton,
   CapabilitiesLayoutSkeleton,
   CodePageSkeleton,
   EnvironmentPageSkeleton,
@@ -22,12 +21,12 @@ import {
   ProjectListPageSkeleton,
   PromptTemplatesPageSkeleton,
   PrsPageSkeleton,
-  RequirementsPageSkeleton,
   RoutePageSkeleton,
   SkillsPageSkeleton,
   SystemStatusPageSkeleton,
   TeamSettingsPageSkeleton,
   VaultPageSkeleton,
+  WorkItemsPageSkeleton,
 } from '@/pages/page-skeletons'
 import { NotFoundPage } from '@/pages/not-found'
 import { collaborationRoutePath } from './collaboration-path'
@@ -104,13 +103,14 @@ export function createAppRoutes(): RouteObject[] {
               lazy: () => import('@/pages/project/project-layout'),
               HydrateFallback: CurrentProjectLayoutSkeleton,
               children: [
-                { index: true, element: <Navigate to="requirements" replace /> },
+                { index: true, element: <Navigate to="items" replace /> },
                 {
-                  path: 'requirements',
-                  lazy: () => import('@/pages/project/requirements-page'),
-                  HydrateFallback: RequirementsPageSkeleton,
+                  path: 'items',
+                  lazy: () => import('@/pages/project/work-items-page'),
+                  HydrateFallback: WorkItemsPageSkeleton,
                 },
-                { path: 'bugs', lazy: () => import('@/pages/project/bugs-page'), HydrateFallback: BugsPageSkeleton },
+                { path: 'requirements', element: <Navigate to="../items" replace /> },
+                { path: 'bugs', element: <Navigate to="../items?type=bug" replace /> },
                 { path: 'code', lazy: () => import('@/pages/project/code-page'), HydrateFallback: CodePageSkeleton },
                 { path: 'prs', lazy: () => import('@/pages/project/prs-page'), HydrateFallback: PrsPageSkeleton },
                 {

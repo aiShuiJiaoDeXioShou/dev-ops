@@ -40,13 +40,7 @@ describe('CodeReferenceDialog', () => {
     )
     render(
       <QueryClientProvider client={createQueryClient()}>
-        <CodeReferenceDialog
-          projectId="project-1"
-          targetType="requirement"
-          targetId="req-1"
-          open
-          onOpenChange={() => undefined}
-        />
+        <CodeReferenceDialog projectId="project-1" targetId="item-1" open onOpenChange={() => undefined} />
       </QueryClientProvider>,
     )
     await userEvent.type(await screen.findByLabelText('远端编号'), '12')

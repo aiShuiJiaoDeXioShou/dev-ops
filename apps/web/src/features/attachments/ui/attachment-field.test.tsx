@@ -56,6 +56,8 @@ function uploadedAttachment(id = 'attachment-1', fileName = 'a.txt'): UploadedAt
     sizeBytes: 5,
     contentType: 'text/plain',
     sha256: 'a'.repeat(64),
+    stage: 'context',
+    kind: 'other',
     status: 'temp',
     uploadedAt: '2026-11-11T00:00:00.000Z',
   }
