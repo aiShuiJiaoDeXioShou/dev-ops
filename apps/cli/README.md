@@ -55,6 +55,7 @@ devops ready
 devops whoami --json
 
 devops team list
+printf '%s' "$NEW_PASSWORD" | devops user reset-password --email member@example.com --password-stdin --yes
 devops project list --search 平台 --status active
 devops project repository branches <projectId> --repository <repositoryId>
 
