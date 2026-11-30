@@ -455,6 +455,7 @@ test('[desktop] [mobile] 平台管理储存桶与新建弹窗', async ({ page },
   await prepare(page, '/platform')
   await expect(page.getByRole('heading', { name: '平台管理', level: 1 })).toBeVisible()
   await expect(page.getByRole('heading', { name: '储存桶', level: 2 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '用户密码重置', level: 2 })).toBeVisible()
   const list = page.getByRole('region', { name: '储存桶列表' })
   await expect(list.getByRole('table')).toBeVisible()
   if (testInfo.project.name === 'mobile') {
@@ -468,6 +469,64 @@ test('[desktop] [mobile] 平台管理储存桶与新建弹窗', async ({ page },
   await expect(page.getByRole('dialog', { name: '新建储存桶' })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(create).toBeFocused()
+
+  const resetTrigger = page.getByRole('button', { name: '重置用户密码' })
+  await resetTrigger.click()
+  await expect(page.getByRole('dialog', { name: '重置用户密码' })).toBeVisible()
+  await page.screenshot({ path: testInfo.outputPath('platform-reset-password-dialog.png'), fullPage: true })
+  await page.keyboard.press('Escape')
+  await expect(resetTrigger).toBeFocused()
+})
+
+test('[desktop] [mobile] 认证页深色模式无白底残留且布局无横向溢出', async ({ page }, testInfo) => {
+  await page.addInitScript(() => {
+    window.localStorage.setItem('devops.color-mode', 'dark')
+  })
+  await page.route('**/api/v1/auth/get-session', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: 'null' }),
+  )
+
+  const assertDarkSurface = async (selector: string) => {
+    const rgb = await page
+      .locator(selector)
+      .first()
+      .evaluate((element) => {
+        const value = getComputedStyle(element).backgroundColor
+        const canvas = document.createElement('canvas')
+        canvas.width = 1
+        canvas.height = 1
+        const ctx = canvas.getContext('2d')
+        if (!ctx) return null
+        ctx.fillStyle = value
+        ctx.fillRect(0, 0, 1, 1)
+        const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+        return a === 0 ? null : [r, g, b]
+      })
+    expect(rgb, `${selector} 应具有明确的深色背景`).not.toBeNull()
+    expect(Math.max(...(rgb ?? [255]))).toBeLessThan(80)
+  }
+
+  await page.goto('/reset-password?token=demo-reset-token', { waitUntil: 'networkidle' })
+  await expect(page.getByRole('heading', { name: '设置新密码', level: 1 })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.classList.contains('dark'))).toBe(true)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await assertDarkSurface('.auth-shell')
+  await assertDarkSurface('.auth-card')
+  await page.screenshot({ path: testInfo.outputPath('reset-password-dark.png'), fullPage: true })
+
+  await page.goto('/forgot-password', { waitUntil: 'networkidle' })
+  await expect(page.getByRole('heading', { name: '找回密码', level: 1 })).toBeVisible()
+  await assertDarkSurface('.auth-shell')
+  await assertDarkSurface('.auth-card')
+
+  await page.goto('/login', { waitUntil: 'networkidle' })
+  await expect(page.getByRole('heading', { name: '登录研发工作台', level: 1 })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await assertDarkSurface('.login-shell')
+  await assertDarkSurface('.login-side')
+  await assertDarkSurface('.login-collab')
+  await assertDarkSurface('.login-form .field input')
+  await page.screenshot({ path: testInfo.outputPath('login-dark.png'), fullPage: true })
 })
 
 test.describe('[desktop] 关键弹窗', () => {

@@ -41,3 +41,7 @@
             - button "编辑"
             - button "删除"
             - paragraph: 请先完成连接测试并确认可读写
+  - region "用户密码重置":
+    - heading "用户密码重置" [level=2]
+    - paragraph: 在未配置邮件或成员无法自助找回时，按邮箱直接重置用户密码并撤销其全部已有登录会话。
+    - button "重置用户密码"
