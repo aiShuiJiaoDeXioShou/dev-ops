@@ -18,6 +18,19 @@ const BUSINESS_MESSAGES: Record<string, string> = {
   GITHUB_REPOSITORY_FORBIDDEN: '你的 GitHub 账号缺少此仓库所需的权限。',
   BOT_MODEL_CONNECTION_UNAVAILABLE: '所选模型连接不可用，请检查连接或重新选择。',
   BOT_MODEL_NOT_IN_CATALOG: '所选模型不可用，请从模型目录重新选择。',
+  BOT_NOT_FOUND: '智能体不存在或已被删除。',
+  BOT_CHAT_NOT_FOUND: '会话不存在、无权访问或已被删除。',
+  BOT_NO_RECEIVER: '当前消息没有可响应的智能体，请 @ 指定一位群内智能体或设置默认响应智能体。',
+  BOT_APPROVAL_NOT_FOUND: '审批记录不存在或无权查看。',
+  BOT_APPROVAL_STATE_CONFLICT: '该审批已处理或已过期，请刷新查看最新状态。',
+  BOT_ROUTINE_NOT_FOUND: '自动化任务不存在或已被删除。',
+  BOT_ROUTINE_INVALID: '自动化任务配置不合法，请检查触发条件或 Cron 表达式。',
+  BOT_CONTEXT_TOO_LARGE: '当前上下文已超出模型长度限制，请点击「新上下文」开启新一轮对话。',
+  BOT_BUDGET_EXHAUSTED: '当前团队本月智能体预算已耗尽，请联系管理员调整预算。',
+  BOT_RUN_BUSY: '该会话当前已有运行中的任务，请稍后再试。',
+  BOT_RUN_STATE_CONFLICT: '运行状态已变更，无法重复执行该操作。',
+  BOT_MEMORY_LIMIT: '该智能体的长期记忆条数已达上限，请先清理旧记忆。',
+  BOT_MEMORY_SECRET: '记忆内容包含疑似密钥或凭据，已阻止保存。',
 }
 
 function botUnavailableMessage(data: unknown) {

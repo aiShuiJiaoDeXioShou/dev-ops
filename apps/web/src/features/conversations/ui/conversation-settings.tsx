@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createIdempotencyKey } from '@dev-ops/api-client'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Archive, ArchiveRestore, Trash2 } from 'lucide-react'
+import { useNavigate } from 'react-router'
 import { BotAvatar } from '@/features/bots/ui/bot-avatar'
 import { BotSettingsPanel } from '@/features/bots/ui/bot-settings-panel'
 import { botDetailQueryOptions } from '@/features/bots/api/queries'
-import { taskQueries } from '@/features/bot-tasks/api/queries'
 import { apiClient } from '@/shared/api/client'
 import { describeRequestError } from '@/shared/api/errors'
 import {
@@ -18,24 +19,23 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/shared/ui/controls/alert-dialog'
-import { Button } from '@/shared/ui/controls/button'
+import { Button, buttonVariants } from '@/shared/ui/controls/button'
 import { Input } from '@/shared/ui/controls/input'
 import { Select } from '@/shared/ui/controls/select'
-import { WorkTagEditor } from '@/features/work-tags/ui/work-tag-editor'
 import { Textarea } from '@/shared/ui/controls/textarea'
+import { useToast } from '@/shared/ui/toast'
 import { useGroupMemberChoices } from '../api/group-members'
+import { botChatDetailOptions, chatsQueryKey, type BotChatDetail } from '../api/queries'
 import { ConversationIcon } from './conversation-icon'
-import { conversationOptions, conversationsQueryKey, type BotConversation } from '../api/queries'
-import { ConversationRuntimeSettings } from './conversation-runtime-settings'
 import './conversation-settings.css'
 
-type Membership = { action: 'add' | 'remove'; memberId: string; kind: 'user' | 'bot' }
+type MembershipChange = { action: 'add' | 'remove'; memberId: string; memberKind: 'user' | 'bot' }
 
 /**
- * 会话侧栏：先放只影响本会话的设置（工作标签，群组还有职责、指令与成员），
- * 再放影响智能体所有会话的配置摘要、工具权限与长期记忆，避免两种作用范围混在一起。
- * @param props 已加载的会话、当前用户、会话头像和关闭回调。
- * @returns 右侧设置面板，挂载时聚焦关闭按钮；有未保存的群组设置时关闭前确认。
+ * 会话右侧设置抽屉：私聊展示关联智能体配置、写工具放行规则与长期记忆；
+ * 群聊额外提供名称/协作说明/默认智能体编辑、成员管理、归档/恢复与软删除确认。
+ * @param props 已加载的会话详情、当前用户、头像、关闭回调与只读标记。
+ * @returns 右侧设置抽屉，挂载时聚焦关闭按钮；有未保存修改时关闭前确认。
  */
 export function ConversationSettings({
   room,
@@ -43,38 +43,36 @@ export function ConversationSettings({
   avatar,
   onClose,
   readOnly,
-  busy,
 }: {
-  room: BotConversation
+  room: BotChatDetail
   userId: string
   avatar: ReactNode
   onClose: () => void
   readOnly: boolean
-  busy: boolean
 }) {
   const client = useQueryClient()
   const close = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLElement>(null)
   const [discardOpen, setDiscardOpen] = useState(false)
   const requestClose = () => {
-    // 汇总内嵌表单的草稿和提交标记，不让关闭侧栏丢失输入或掩盖进行中的保存。
     if (panel.current?.querySelector('[data-settings-pending="true"]')) return
     if (panel.current?.querySelector('[data-settings-dirty="true"]')) setDiscardOpen(true)
     else onClose()
   }
-  const bots = room.members.filter((member) => member.kind === 'bot')
-  const primary = room.kind === 'direct' ? bots[0] : undefined
-  const botQuery = useQuery(botDetailQueryOptions(primary?.id ?? ''))
+  const bots = room.members.filter((member) => member.memberKind === 'bot')
+  const primary = room.kind === 'dm' ? bots[0] : undefined
+  const botQuery = useQuery(botDetailQueryOptions(primary?.memberId ?? ''))
   const bot = botQuery.data?.data
-  const subtitle = room.kind === 'direct' ? bot?.responsibility : room.responsibility
+  const subtitle = room.kind === 'dm' ? bot?.responsibility : room.instructions
   const refreshRoom = () =>
     Promise.all([
-      client.invalidateQueries({ queryKey: conversationOptions(room.id).queryKey }),
-      client.invalidateQueries({ queryKey: [...conversationsQueryKey, room.teamId] }),
+      client.invalidateQueries({ queryKey: botChatDetailOptions(room.id).queryKey }),
+      client.invalidateQueries({ queryKey: [...chatsQueryKey, room.teamId] }),
     ])
   useEffect(() => {
     close.current?.focus()
   }, [])
+
   return (
     <aside
       ref={panel}
@@ -113,31 +111,18 @@ export function ConversationSettings({
         <strong>{bot?.name ?? room.name}</strong>
         {subtitle && <p className="settings-room-subtitle">{subtitle}</p>}
       </div>
-      <section className="settings-section" aria-label="工作标签">
-        <WorkTagEditor
-          compact
-          teamId={room.teamId}
-          tags={room.tags}
-          target={{ targetKind: 'conversation', targetId: room.id }}
-          readOnly={readOnly}
-          onChanged={refreshRoom}
-        />
-      </section>
-      {room.kind === 'group' && !readOnly && <GroupSettingsFields room={room} userId={userId} onSaved={onClose} />}
-      {bots.map((member) => (
-        <ConversationRuntimeSettings
-          key={member.id}
+      {room.kind === 'group' && (
+        <GroupSettingsFields
           room={room}
-          botId={member.id}
-          name={member.name}
-          readOnly={readOnly}
-          busy={busy}
+          userId={userId}
+          canManage={room.canManageGroup && !readOnly}
+          onSaved={() => void refreshRoom()}
         />
-      ))}
+      )}
       {bots.map((member) => (
         <BotSettingsPanel
-          key={member.id}
-          botId={member.id}
+          key={member.memberId}
+          botId={member.memberId}
           name={member.name}
           userId={userId}
           showName={room.kind === 'group'}
@@ -163,150 +148,194 @@ export function ConversationSettings({
 function GroupSettingsFields({
   room,
   userId,
+  canManage,
   onSaved,
 }: {
-  room: BotConversation
+  room: BotChatDetail
   userId: string
+  canManage: boolean
   onSaved: () => void
 }) {
   const client = useQueryClient()
+  const navigate = useNavigate()
+  const { showToast } = useToast()
   const [editing, setEditing] = useState(false)
   const [managing, setManaging] = useState(false)
   const [name, setName] = useState(room.name)
-  const [leader, setLeader] = useState(room.leaderBotId ?? '')
-  const [responsibility, setResponsibility] = useState(room.responsibility)
+  const [defaultBotId, setDefaultBotId] = useState(room.botId ?? '')
   const [instructions, setInstructions] = useState(room.instructions)
   const [memberId, setMemberId] = useState('')
   const manageMembers = useRef<HTMLButtonElement>(null)
   const choices = useGroupMemberChoices(room.teamId)
-  const members = new Set(room.members.map((member) => member.id))
+  const existingIds = new Set(room.members.map((member) => `${member.memberKind}:${member.memberId}`))
   const available = [
-    ...choices.users.map((member) => ({ id: member.userId, label: member.name, kind: 'user' as const })),
-    ...choices.bots.map((bot) => ({ id: bot.id, label: bot.name, kind: 'bot' as const })),
-  ].filter(({ id }) => !members.has(id))
-  const selected = available.find(({ id }) => id === memberId)
+    ...choices.users.map((member) => ({ id: member.userId, label: `${member.name}（成员）`, kind: 'user' as const })),
+    ...choices.bots.map((bot) => ({ id: bot.id, label: `${bot.name}（智能体）`, kind: 'bot' as const })),
+  ].filter(({ id, kind }) => !existingIds.has(`${kind}:${id}`))
+  const selected = available.find(({ id, kind }) => `${kind}:${id}` === memberId)
+
   const save = useMutation({
     mutationFn: () =>
-      apiClient.updateBotConversation(
+      apiClient.updateBotGroup(
         room.id,
         {
           name: name.trim(),
-          responsibility: responsibility.trim(),
           instructions: instructions.trim(),
-          leaderBotId: leader,
+          defaultBotId: defaultBotId || null,
         },
         { idempotencyKey: createIdempotencyKey() },
       ),
     onSuccess: (result) => {
-      client.setQueryData(conversationOptions(room.id).queryKey, result)
-      void client.invalidateQueries({ queryKey: conversationsQueryKey })
+      client.setQueryData(botChatDetailOptions(room.id).queryKey, result)
+      setEditing(false)
+      showToast('群聊设置已保存', 'success')
       onSaved()
     },
   })
+
   const membership = useMutation({
-    mutationFn: (change: Membership) =>
-      apiClient.updateBotConversationMember(
+    mutationFn: (change: MembershipChange) =>
+      apiClient.updateBotChatMember(
         room.id,
         change.action,
-        { memberId: change.memberId, kind: change.kind },
+        { memberId: change.memberId, memberKind: change.memberKind },
         { idempotencyKey: createIdempotencyKey() },
       ),
     onSuccess: (result, change) => {
-      client.setQueryData(conversationOptions(room.id).queryKey, result)
-      void client.invalidateQueries({ queryKey: taskQueries })
-      void client.invalidateQueries({ queryKey: conversationsQueryKey })
+      client.setQueryData(botChatDetailOptions(room.id).queryKey, result)
+      void client.invalidateQueries({ queryKey: [...chatsQueryKey, room.teamId] })
       setMemberId('')
+      showToast(change.action === 'add' ? '已添加成员' : '已移出成员', 'success')
       if (change.action === 'remove') manageMembers.current?.focus()
     },
   })
+
+  const archiveToggle = useMutation({
+    mutationFn: (archived: boolean) =>
+      apiClient.setBotChatArchived(room.id, archived, { idempotencyKey: createIdempotencyKey() }),
+    onSuccess: (result, archived) => {
+      client.setQueryData(botChatDetailOptions(room.id).queryKey, result)
+      void client.invalidateQueries({ queryKey: [...chatsQueryKey, room.teamId] })
+      showToast(archived ? '群聊已归档' : '群聊已恢复', 'success')
+    },
+  })
+
+  const removeGroup = useMutation({
+    mutationFn: () => apiClient.removeBotGroup(room.id, { idempotencyKey: createIdempotencyKey() }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: [...chatsQueryKey, room.teamId] })
+      showToast('群聊已删除', 'success')
+      void navigate('/collaboration', { replace: true })
+    },
+  })
+
+  const dirty =
+    editing && (name !== room.name || instructions !== room.instructions || defaultBotId !== (room.botId ?? ''))
+
   return (
     <>
-      <section className="settings-section">
+      <section
+        className="settings-section"
+        data-settings-dirty={dirty || undefined}
+        data-settings-pending={save.isPending || undefined}
+      >
         <div className="settings-section-row">
-          <h4>群组职责与指令</h4>
-          <Button type="button" size="sm" variant="ghost" aria-expanded={editing} onClick={() => setEditing(!editing)}>
-            {editing ? '收起' : '编辑'}
-          </Button>
+          <h4>群聊信息</h4>
+          {canManage && (
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-expanded={editing}
+              onClick={() => setEditing(!editing)}
+            >
+              {editing ? '收起' : '编辑'}
+            </Button>
+          )}
         </div>
-        {!editing && <p>{room.responsibility || '尚未设置职责'}</p>}
-        {!editing && room.instructions && <p className="room-instructions">{room.instructions}</p>}
-        {editing && (
+        {!editing && (
+          <p className="small muted whitespace-pre-wrap wrap-break-word">
+            {room.instructions || '尚未设置群聊协作说明'}
+          </p>
+        )}
+        {editing && canManage && (
           <form
             className="form-grid"
             onSubmit={(event) => {
               event.preventDefault()
-              if (!save.isPending) save.mutate()
+              if (!save.isPending && name.trim()) save.mutate()
             }}
           >
             <label className="field full">
-              <span>群组名称</span>
-              <Input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+              <span>群聊名称</span>
+              <Input required maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />
             </label>
             <label className="field full">
-              <span>Leader</span>
-              <Select value={leader} required onChange={(event) => setLeader(event.target.value)}>
+              <span>默认响应智能体</span>
+              <Select value={defaultBotId} onChange={(event) => setDefaultBotId(event.target.value)}>
+                <option value="">不指定（仅 @ 点名时响应）</option>
                 {room.members
-                  .filter(({ kind }) => kind === 'bot')
+                  .filter(({ memberKind }) => memberKind === 'bot')
                   .map((member) => (
-                    <option key={member.id} value={member.id}>
+                    <option key={member.memberId} value={member.memberId}>
                       {member.name}
                     </option>
                   ))}
               </Select>
             </label>
             <label className="field full">
-              <span>职责</span>
+              <span>协作说明</span>
               <Textarea
-                maxLength={2000}
-                value={responsibility}
-                onChange={(event) => setResponsibility(event.target.value)}
-              />
-            </label>
-            <label className="field full">
-              <span>指令</span>
-              <Textarea
-                maxLength={8000}
+                maxLength={4000}
+                rows={3}
                 value={instructions}
                 onChange={(event) => setInstructions(event.target.value)}
               />
             </label>
             <div className="form-actions full">
-              <Button type="submit" disabled={save.isPending || !name.trim() || !leader}>
-                保存设置
+              <Button type="submit" size="sm" disabled={save.isPending || !name.trim()}>
+                {save.isPending ? '保存中…' : '保存设置'}
               </Button>
             </div>
           </form>
         )}
       </section>
+
       <section className="settings-section">
         <div className="settings-section-row">
-          <h4>成员</h4>
-          <Button
-            ref={manageMembers}
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-expanded={managing}
-            onClick={() => setManaging(!managing)}
-          >
-            {managing ? '收起' : '管理'}
-          </Button>
+          <h4>成员（{room.members.length}）</h4>
+          {canManage && (
+            <Button
+              ref={manageMembers}
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-expanded={managing}
+              onClick={() => setManaging(!managing)}
+            >
+              {managing ? '收起' : '管理'}
+            </Button>
+          )}
         </div>
         <ul>
           {room.members.map((member) => (
-            <li className="settings-member" key={member.id}>
-              {member.kind === 'bot' && (
-                <BotAvatar botId={member.id} avatarKey={member.avatarKey ?? null} enabled={member.enabled} />
+            <li className="settings-member" key={`${member.memberKind}:${member.memberId}`}>
+              {member.memberKind === 'bot' && (
+                <BotAvatar
+                  botId={member.memberId}
+                  avatarKey={member.avatar ?? null}
+                  enabled={member.botAvailability !== 'disabled'}
+                />
               )}
               <span>
                 {member.name}
-                <small>{member.kind === 'bot' ? member.responsibility || '智能体' : '成员'}</small>
+                <small>{member.memberKind === 'bot' ? member.responsibility || '智能体' : '团队成员'}</small>
               </span>
-              {room.leaderBotId === member.id && <span className="team-tag">Leader</span>}
-              {managing && member.id !== userId && member.id !== room.leaderBotId && (
+              {room.botId === member.memberId && <span className="team-tag">默认</span>}
+              {managing && canManage && member.memberId !== userId && (
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
-                    <Button type="button" variant="outline" disabled={membership.isPending}>
+                    <Button type="button" size="xs" variant="outline" disabled={membership.isPending}>
                       移出
                     </Button>
                   </AlertDialogTrigger>
@@ -314,15 +343,22 @@ function GroupSettingsFields({
                     <AlertDialogHeader>
                       <AlertDialogTitle>移出「{member.name}」？</AlertDialogTitle>
                       <AlertDialogDescription>
-                        {member.kind === 'bot'
-                          ? '该智能体将离开会话，仍由它执行的任务会标记为受阻。'
-                          : '该成员将无法访问此会话及历史消息。'}
+                        {member.memberKind === 'bot'
+                          ? '该智能体将离开群聊，不再响应后续消息。'
+                          : '该成员将无法继续访问此群聊及历史记录。'}
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>取消</AlertDialogCancel>
                       <AlertDialogAction
-                        onClick={() => membership.mutate({ action: 'remove', memberId: member.id, kind: member.kind })}
+                        className={buttonVariants({ variant: 'destructive' })}
+                        onClick={() =>
+                          membership.mutate({
+                            action: 'remove',
+                            memberId: member.memberId,
+                            memberKind: member.memberKind,
+                          })
+                        }
                       >
                         确认移出
                       </AlertDialogAction>
@@ -333,46 +369,133 @@ function GroupSettingsFields({
             </li>
           ))}
         </ul>
-        {managing && choices.pending && <p className="small muted">加载候选成员…</p>}
+        {managing && canManage && choices.pending && <p className="small muted">加载候选成员…</p>}
         {managing &&
+          canManage &&
           (choices.error ? (
-            <Button type="button" variant="ghost" onClick={choices.retry}>
+            <Button type="button" variant="ghost" size="sm" onClick={choices.retry}>
               重试加载候选成员
             </Button>
           ) : (
             <div className="work-gap">
               <label className="field">
-                <span>添加成员</span>
+                <span>添加成员或智能体</span>
                 <Select value={memberId} onChange={(event) => setMemberId(event.target.value)}>
-                  <option value="">请选择成员</option>
-                  {available.map((member) => (
-                    <option key={member.id} value={member.id}>
-                      {member.label}
+                  <option value="">请选择</option>
+                  {available.map((item) => (
+                    <option key={`${item.kind}:${item.id}`} value={`${item.kind}:${item.id}`}>
+                      {item.label}
                     </option>
                   ))}
                 </Select>
               </label>
               <Button
                 type="button"
+                size="sm"
                 variant="outline"
                 disabled={!selected || membership.isPending}
                 onClick={() => {
-                  if (selected) membership.mutate({ action: 'add', memberId: selected.id, kind: selected.kind })
+                  if (selected) membership.mutate({ action: 'add', memberId: selected.id, memberKind: selected.kind })
                 }}
               >
                 添加
               </Button>
               {choices.more && (
-                <Button type="button" variant="ghost" disabled={choices.loadingMore} onClick={choices.loadMore}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={choices.loadingMore}
+                  onClick={choices.loadMore}
+                >
                   加载更多智能体
                 </Button>
               )}
             </div>
           ))}
       </section>
-      {(save.error || membership.error) && (
+
+      {canManage && (
+        <section className="settings-section" aria-label="群聊状态与删除">
+          <div className="settings-section-row">
+            <h4>群聊管理</h4>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {room.archivedAt ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={archiveToggle.isPending || removeGroup.isPending}
+                onClick={() => archiveToggle.mutate(false)}
+              >
+                <ArchiveRestore className="size-3.5" aria-hidden="true" />
+                {archiveToggle.isPending ? '恢复中…' : '取消归档'}
+              </Button>
+            ) : (
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={archiveToggle.isPending || removeGroup.isPending}
+                  >
+                    <Archive className="size-3.5" aria-hidden="true" />
+                    归档群聊
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>归档群聊「{room.name}」？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      归档后群聊会变为只读并暂停其自动化任务，后续可随时在已归档列表中恢复。
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction onClick={() => archiveToggle.mutate(true)}>确认归档</AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
+            )}
+            <AlertDialog>
+              <AlertDialogTrigger asChild>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="destructive"
+                  disabled={archiveToggle.isPending || removeGroup.isPending}
+                >
+                  <Trash2 className="size-3.5" aria-hidden="true" />
+                  删除群聊
+                </Button>
+              </AlertDialogTrigger>
+              <AlertDialogContent>
+                <AlertDialogHeader>
+                  <AlertDialogTitle>删除群聊「{room.name}」？</AlertDialogTitle>
+                  <AlertDialogDescription>
+                    删除后所有成员都将看不到此群聊，运行中的任务会被停止，自动化任务会被暂停，此操作不可恢复。
+                  </AlertDialogDescription>
+                </AlertDialogHeader>
+                <AlertDialogFooter>
+                  <AlertDialogCancel>取消</AlertDialogCancel>
+                  <AlertDialogAction
+                    className={buttonVariants({ variant: 'destructive' })}
+                    onClick={() => removeGroup.mutate()}
+                  >
+                    确认删除
+                  </AlertDialogAction>
+                </AlertDialogFooter>
+              </AlertDialogContent>
+            </AlertDialog>
+          </div>
+        </section>
+      )}
+
+      {(save.error || membership.error || archiveToggle.error || removeGroup.error) && (
         <p className="field-error" role="alert">
-          {describeRequestError(save.error ?? membership.error).description}
+          {describeRequestError(save.error ?? membership.error ?? archiveToggle.error ?? removeGroup.error).description}
         </p>
       )}
     </>

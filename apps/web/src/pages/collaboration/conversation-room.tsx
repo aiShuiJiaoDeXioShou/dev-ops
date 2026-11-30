@@ -1,50 +1,32 @@
-import { ConversationTodos } from '@/features/conversations/ui/conversation-todos'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { createIdempotencyKey } from '@dev-ops/api-client'
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Clock, RotateCcw, ShieldAlert } from 'lucide-react'
 import {
-  conversationEventsOptions,
-  conversationEventText,
-  conversationOptions,
-  conversationsQueryKey,
-  messagesOptions,
-  type ConversationMessage,
-  type ConversationEvents,
+  botChatDetailOptions,
+  botChatRowsOptions,
+  chatsQueryKey,
+  loadEarlierBotChatRows,
+  syncBotChatRowsDelta,
 } from '@/features/conversations/api/queries'
-import { conversationWork, type ConversationRun } from '@/features/conversations/model/conversation-trace'
+import { ChatMessages } from '@/features/conversations/ui/chat-messages'
+import { ChatRoutinesPanel } from '@/features/conversations/ui/chat-routines-panel'
 import { ConversationAvatar } from '@/features/conversations/ui/conversation-avatar'
 import { ConversationComposer } from '@/features/conversations/ui/conversation-composer'
 import { ConversationIcon } from '@/features/conversations/ui/conversation-icon'
-import { ConversationRelay } from '@/features/conversations/ui/conversation-relay'
-import { ConversationMessages } from '@/features/conversations/ui/conversation-messages'
-import type { MessageView } from '@/features/conversations/ui/conversation-message.view'
-import {
-  ConversationTrajectory,
-  runElapsed,
-  runLabels,
-  useRunClock,
-} from '@/features/conversations/ui/conversation-trajectory'
 import { ConversationSettings } from '@/features/conversations/ui/conversation-settings'
-import { Button } from '@/shared/ui/controls/button'
 import { apiClient } from '@/shared/api/client'
 import { describeRequestError } from '@/shared/api/errors'
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/shared/ui/controls/tabs'
+import { Badge } from '@/shared/ui/controls/badge'
+import { Button } from '@/shared/ui/controls/button'
 import { PageError } from '@/shared/ui/page-state'
-import {
-  ConversationMessagesSkeleton,
-  ConversationRoomSkeleton,
-  ConversationTrajectorySkeleton,
-} from './conversation-loading'
-
-const tabItems = [
-  { id: 'chat', label: '对话' },
-  { id: 'activity', label: '轨迹' },
-]
+import { useToast } from '@/shared/ui/toast'
+import { ConversationMessagesSkeleton, ConversationRoomSkeleton } from './conversation-loading'
 
 /**
- * 展示真实会话的原型布局及运行状态，由外层负责导航和会话切换。
- * @param props 当前会话、用户权限、窄屏列表入口及待打开的任务或技能。
- * @returns 会话主体和当前展开的右栏。
+ * 云端 GrokBot 单一时间线会话工作区：展示持续记录流、顶部新上下文入口、自动化任务抽屉与会话设置抽屉。
+ * @param props 当前会话标识、用户与只读状态、窄屏列表开关及可选预填技能。
+ * @returns 会话主面板和按需展开的右侧面板。
  */
 export function ConversationRoom({
   id,
@@ -62,31 +44,54 @@ export function ConversationRoom({
   onSkillUsed: () => void
 }) {
   const client = useQueryClient()
-  const [tab, setTab] = useState('chat')
-  const [panel, setPanel] = useState<'settings' | null>(null)
+  const { showToast } = useToast()
+  const [panel, setPanel] = useState<'settings' | 'routines' | null>(null)
+  const [loadingEarlier, setLoadingEarlier] = useState(false)
   const settingsOpener = useRef<HTMLElement>(null)
-  const detail = useQuery({ ...conversationOptions(id), refetchInterval: 1000 })
-  const messages = useInfiniteQuery({ ...messagesOptions(id), enabled: detail.isSuccess })
-  const events = useQuery({ ...conversationEventsOptions(client, id), enabled: detail.isSuccess })
-  const activeRelay = events.data ? events.data.activeRelay : detail.data?.data.activeRelay
-  const running = events.data?.activeRuns.find(({ status }) => status === 'running')
+  const routinesOpener = useRef<HTMLElement>(null)
+
+  const detail = useQuery(botChatDetailOptions(id))
+  const rowsQuery = useQuery({ ...botChatRowsOptions(id), enabled: detail.isSuccess })
+
+  // 兜底轻量轮询：仅当有前台或后台运行进行中时低频补齐，常规实时更新由 SSE 驱动。
+  const hasLiveRuns = (detail.data?.data.activeRuns.length ?? 0) > 0
+  useEffect(() => {
+    if (!hasLiveRuns) return
+    const timer = setInterval(() => {
+      void syncBotChatRowsDelta(client, id).catch(() => undefined)
+      void client.invalidateQueries({ queryKey: botChatDetailOptions(id).queryKey })
+    }, 3_000)
+    return () => clearInterval(timer)
+  }, [client, hasLiveRuns, id])
+
   const stop = useMutation({
-    mutationFn: async (runId: string) => {
-      const options = { idempotencyKey: createIdempotencyKey() }
-      if (activeRelay?.status === 'running') {
-        await apiClient.controlBotRelay(activeRelay.id, 'stop', { version: activeRelay.version }, options)
-      } else {
-        await apiClient.stopBotRun(runId, options)
-      }
-    },
-    onSuccess: () => {
-      void events.refetch()
+    mutationFn: (runId: string) => apiClient.stopBotRun(runId, { idempotencyKey: createIdempotencyKey() }),
+    onSuccess: async () => {
+      showToast('已请求停止生成', 'success')
+      await Promise.all([
+        syncBotChatRowsDelta(client, id),
+        client.invalidateQueries({ queryKey: botChatDetailOptions(id).queryKey }),
+      ])
     },
   })
-  const now = useRunClock(!!running)
+
+  const newContext = useMutation({
+    mutationFn: () => apiClient.startNewBotContext(id, { idempotencyKey: createIdempotencyKey() }),
+    onSuccess: async () => {
+      showToast('已开启新上下文，以上历史仍保留但不再送入模型', 'success')
+      await Promise.all([
+        syncBotChatRowsDelta(client, id),
+        client.invalidateQueries({ queryKey: botChatDetailOptions(id).queryKey }),
+        client.invalidateQueries({ queryKey: chatsQueryKey }),
+      ])
+    },
+  })
+
   const closePanel = () => {
+    const previous = panel
     setPanel(null)
-    if (panel === 'settings') settingsOpener.current?.focus()
+    if (previous === 'settings') settingsOpener.current?.focus()
+    if (previous === 'routines') routinesOpener.current?.focus()
   }
 
   useEffect(() => {
@@ -98,8 +103,7 @@ export function ConversationRoom({
         document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"]')
       )
         return
-      setPanel(null)
-      settingsOpener.current?.focus()
+      closePanel()
     }
     document.addEventListener('keydown', closeOnEscape)
     return () => document.removeEventListener('keydown', closeOnEscape)
@@ -108,171 +112,126 @@ export function ConversationRoom({
   if (detail.isPending) return <ConversationRoomSkeleton listToggle={listToggle} readOnly={readOnly} />
   if (detail.isError)
     return <PageError title="会话加载失败" error={detail.error} onRetry={() => void detail.refetch()} />
-  const room = detail.data.data
-  const bots = room.members.filter(({ kind }) => kind === 'bot')
-  const leader = bots.find(({ id }) => id === room.leaderBotId) ?? bots[0]
-  const orderedBots = leader ? [leader, ...bots.filter(({ id }) => id !== leader.id)] : bots
-  const avatar = <ConversationAvatar kind={room.kind} bots={orderedBots} />
-  const stored =
-    messages.data?.pages
-      .slice()
-      .reverse()
-      .flatMap(({ data }) => data.items) ?? []
-  const inputs = new Map<string, ConversationMessage>()
-  const replies = new Map<string, ConversationMessage>()
-  for (const message of stored) {
-    if (!message.runId) continue
-    if (message.speakerKind === 'user') inputs.set(message.runId, message)
-    if (message.speakerKind === 'bot') replies.set(message.runId, message)
-  }
-  const progress = events.data?.progress ?? {}
-  const active = new Map(events.data?.activeRuns.map((run) => [run.id, run]))
-  const activity = events.data?.activity ?? []
-  const runIds = new Set([...Object.keys(progress), ...active.keys(), ...inputs.keys(), ...replies.keys()])
-  const runs = [...runIds].map<ConversationRun>((runId) => {
-    const live = active.get(runId)
-    const saved = progress[runId]
-    const input = inputs.get(runId)
-    const reply = replies.get(runId)
-    const botId = live?.botId ?? saved?.botId ?? reply?.speakerId ?? leader?.id
-    const status = reply ? 'succeeded' : (live?.status ?? saved?.status)
-    const reason = live?.queueReason === 'worker_offline' ? '执行服务离线' : undefined
-    const position = live?.teamQueuePosition ? `团队队列第 ${live.teamQueuePosition} 位` : undefined
-    const label = saved?.stopRequested && status === 'running' ? '正在停止…' : runLabels[status ?? '']
-    return {
-      ...saved,
-      id: runId,
-      botId,
-      name: reply?.speakerName ?? bots.find(({ id }) => id === botId)?.name ?? room.name,
-      status,
-      createdAt: input?.createdAt ?? saved?.createdAt ?? reply?.createdAt,
-      statusText: [label, reason, position, saved?.failureMessage].filter(Boolean).join(' · '),
-      text: saved?.text ?? '',
-      input,
-      reply,
-    }
-  })
-  const runsById = new Map(runs.map((run) => [run.id, run]))
-  const eventsByRun = new Map<string, ConversationEvents['items']>()
-  for (const event of activity) {
-    const group = eventsByRun.get(event.runId)
-    if (group) group.push(event)
-    else eventsByRun.set(event.runId, [event])
-  }
-  const workByRun = new Map(runs.map((run) => [run.id, conversationWork(run, eventsByRun.get(run.id) ?? [])]))
 
-  const liveRun = running && runsById.get(running.id)
-  const traceRun = liveRun ?? runs.slice().sort((a, b) => (b.createdAt ?? '').localeCompare(a.createdAt ?? ''))[0]
-  const stopping = !!running && (liveRun?.stopRequested === true || stop.isPending)
-  const memoryFor = (runId: string) =>
-    (eventsByRun.get(runId) ?? []).flatMap(({ payload }) =>
-      conversationEventText(payload, 'state') === 'memory_written'
-        ? [conversationEventText(payload, 'action') ?? 'create']
-        : [],
-    )
-  const items = stored.map<MessageView>((message) => {
-    const run = message.runId ? runsById.get(message.runId) : undefined
-    const botRun = message.speakerKind === 'bot' ? run : undefined
-    return {
-      id: message.id,
-      kind: message.speakerKind,
-      isStored: true,
-      canEdit: room.kind === 'direct' && message.speakerKind === 'user' && message.speakerId === userId,
-      branchSiblings: message.branchSiblings,
-      templateName: message.body.references?.promptTemplate?.name,
-      attachments: message.body.attachments,
-      name: message.speakerName ?? '会话通知',
-      time: message.createdAt,
-      text: message.body.blocks.flatMap((block) => (block.type === 'tool_activity' ? [] : [block.text])).join('\n\n'),
-      runId: message.speakerKind === 'bot' && message.runId ? message.runId : undefined,
-      status: botRun?.status,
-      elapsed: botRun ? runElapsed(botRun, now) : undefined,
-      workSteps: botRun && workByRun.get(botRun.id)?.steps,
-      metrics: message.body.metrics,
-      feedback: message.feedback,
-      memoryChanges: message.speakerKind === 'bot' && message.runId ? memoryFor(message.runId) : undefined,
-      // 失败的运行不会提交助手消息，原因挂在触发消息下，避免空状态条一直停在消息末尾。
-      failureText:
-        message.speakerKind === 'user' &&
-        run?.status === 'failed' &&
-        !workByRun.get(run.id)?.steps.length &&
-        !workByRun.get(run.id)?.partialText
-          ? run.statusText
-          : undefined,
+  const room = detail.data.data
+  const effectiveReadOnly = readOnly || !room.canWrite
+  const bots = room.members.filter(({ memberKind }) => memberKind === 'bot')
+  const defaultBot = bots.find(({ memberId }) => memberId === room.botId) ?? bots[0]
+  const orderedBots = defaultBot
+    ? [defaultBot, ...bots.filter(({ memberId }) => memberId !== defaultBot.memberId)]
+    : bots
+  const avatar = (
+    <ConversationAvatar
+      kind={room.kind}
+      bots={orderedBots.map((member) => ({
+        id: member.memberId,
+        avatarKey: member.avatar,
+        enabled: member.botAvailability !== 'disabled',
+      }))}
+    />
+  )
+
+  const foregroundRun = room.activeRuns.find(
+    (run) => run.runMode === 'chat' && (run.status === 'running' || run.status === 'queued'),
+  )
+  const subagentCount = room.activeRuns.filter((run) => run.runMode === 'subagent').length
+  const rows = rowsQuery.data?.data.items ?? []
+  const hasMore = rowsQuery.data?.data.hasMore ?? false
+
+  async function handleLoadEarlier() {
+    if (loadingEarlier) return
+    setLoadingEarlier(true)
+    try {
+      await loadEarlierBotChatRows(client, id)
+    } catch (error) {
+      showToast(describeRequestError(error).description, 'error')
+    } finally {
+      setLoadingEarlier(false)
     }
-  })
-  const ongoing = runs.flatMap<MessageView>((run) => {
-    if (!run.status || run.reply || run.status === 'succeeded') return []
-    const work = workByRun.get(run.id)
-    const isTerminal = !['running', 'queued'].includes(run.status)
-    if (isTerminal && !work?.steps.length && !work?.partialText) return []
-    return [
-      {
-        id: run.id,
-        runId: run.id,
-        name: run.name,
-        kind: 'bot',
-        time: run.createdAt,
-        text: work?.partialText ?? '',
-        workSteps: work?.steps,
-        status: run.status,
-        statusText: stopping && run.id === running?.id ? '正在停止…' : run.statusText,
-        elapsed: runElapsed(run, now),
-        memoryChanges: memoryFor(run.id),
-      },
-    ]
-  })
-  function openSettings(opener: HTMLElement) {
-    settingsOpener.current = opener
-    if (panel === 'settings') closePanel()
-    else setPanel('settings')
   }
+
+  function toggleSettings(opener: HTMLElement) {
+    settingsOpener.current = opener
+    setPanel((current) => (current === 'settings' ? null : 'settings'))
+  }
+
+  function toggleRoutines(opener: HTMLElement) {
+    routinesOpener.current = opener
+    setPanel((current) => (current === 'routines' ? null : 'routines'))
+  }
+
   const title = (
     <>
       <span className="dsh-title-avatar">{avatar}</span>
       <span className="dsh-title-text">
-        <strong>{room.name}</strong>
+        <strong className="flex items-center gap-1.5">
+          <span className="truncate">{room.name}</span>
+          {room.archivedAt && <Badge variant="outline">已归档</Badge>}
+        </strong>
         <small>
           {room.kind === 'group'
-            ? `${bots.length} 位 Bot · Leader ${leader?.name ?? '未设置'}`
-            : leader?.responsibility || '智能体'}
-          {room.tags.length > 0 && ' · '}
-          {room.tags.map(({ id, name }) => (
-            <span className="project-tag" key={id}>
-              #{name}{' '}
-            </span>
-          ))}
+            ? `${room.members.length} 位成员 · ${defaultBot ? `默认 ${defaultBot.name}` : '仅 @ 响应'}`
+            : defaultBot?.responsibility || '云端智能体'}
         </small>
       </span>
     </>
   )
+
   return (
     <>
-      <Tabs className="conversation-main dsh-chat gap-0" value={tab} onValueChange={setTab} aria-label="当前会话">
+      <section className="conversation-main dsh-chat" aria-label="当前会话">
         <header className="dsh-chat-header">
           <div className="dsh-title-row">
             {listToggle}
-            {!readOnly ? (
-              <Button
-                unstyled
-                type="button"
-                className="dsh-title"
-                aria-label={`${room.name}的会话设置`}
-                onClick={(event) => openSettings(event.currentTarget)}
-              >
-                {title}
-              </Button>
-            ) : (
-              <div className="dsh-title">{title}</div>
-            )}
+            <Button
+              unstyled
+              type="button"
+              className="dsh-title"
+              aria-label={`${room.name}的会话设置`}
+              onClick={(event) => toggleSettings(event.currentTarget)}
+            >
+              {title}
+            </Button>
             <div className="dsh-title-actions">
-              {liveRun && (
+              {foregroundRun && (
                 <span className="dsh-running-pill">
                   <span className="dsh-pulse" aria-hidden="true" />
-                  {liveRun.statusText}
+                  {foregroundRun.status === 'queued' ? '排队中' : '生成中'}
                 </span>
               )}
-
+              {subagentCount > 0 && <Badge variant="secondary">后台任务 {subagentCount}</Badge>}
+              {room.pendingApprovalCount > 0 && (
+                <Badge variant="default">
+                  <ShieldAlert className="size-3" aria-hidden="true" />
+                  待审批 {room.pendingApprovalCount}
+                </Badge>
+              )}
+              {!effectiveReadOnly && !room.archivedAt && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={newContext.isPending}
+                  title="开启新上下文（保留历史但不再送入模型）"
+                  onClick={() => newContext.mutate()}
+                >
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  <span className="max-sm:sr-only">{newContext.isPending ? '切换中…' : '新上下文'}</span>
+                </Button>
+              )}
+              <Button
+                type="button"
+                size="sm"
+                variant={panel === 'routines' ? 'secondary' : 'ghost'}
+                aria-label="自动化任务"
+                aria-pressed={panel === 'routines'}
+                title="自动化任务"
+                onClick={(event) => toggleRoutines(event.currentTarget)}
+              >
+                <Clock className="size-3.5" aria-hidden="true" />
+                <span className="max-sm:sr-only">自动化</span>
+                {room.routineCount > 0 && <span className="counter">{room.routineCount}</span>}
+              </Button>
               <Button
                 unstyled
                 type="button"
@@ -280,111 +239,71 @@ export function ConversationRoom({
                 aria-label="会话设置"
                 aria-pressed={panel === 'settings'}
                 title="会话设置"
-                onClick={(event) => openSettings(event.currentTarget)}
+                onClick={(event) => toggleSettings(event.currentTarget)}
               >
                 <ConversationIcon name="settings" />
               </Button>
             </div>
           </div>
-          <TabsList unstyled className="dsh-tabs" aria-label="会话视图">
-            {tabItems.map(({ id, label }) => (
-              <TabsTrigger key={id} value={id} variant="unstyled" className="dsh-tab rounded-sm" aria-label={label}>
-                <span className="dsh-tab-label">{label}</span>
-                {id === 'activity' && liveRun && <span className="dsh-tab-pulse" aria-hidden="true" />}
-              </TabsTrigger>
-            ))}
-          </TabsList>
         </header>
-        <TabsContent value="chat" forceMount className="dsh-scroll-area">
-          {messages.isPending && <ConversationMessagesSkeleton />}
-          {messages.isError && (
-            <PageError title="消息加载失败" error={messages.error} onRetry={() => void messages.refetch()} />
-          )}
-          {messages.isSuccess && (
-            <ConversationMessages
-              items={[...items, ...ongoing]}
-              roomName={room.name}
-              showBotNames={room.kind === 'group'}
-              intro={room.responsibility || leader?.responsibility}
-              avatar={avatar}
-              hasEarlier={messages.hasNextPage}
-              loadingEarlier={messages.isFetchingNextPage}
-              loadEarlier={() => void messages.fetchNextPage()}
-              conversationId={room.id}
-              readOnly={readOnly}
-              busy={active.size > 0}
-              isVisible={tab === 'chat'}
+
+        <div className="dsh-scroll-area">
+          {rowsQuery.isPending && <ConversationMessagesSkeleton />}
+          {rowsQuery.isError && (
+            <PageError
+              title="会话记录加载失败"
+              error={rowsQuery.error}
+              retrying={rowsQuery.isFetching}
+              onRetry={() => void rowsQuery.refetch()}
             />
           )}
-          {events.isError && (
-            <div className="row dsh-readonly-note" role="status">
-              运行状态更新失败{' '}
-              <Button variant="ghost" type="button" onClick={() => void events.refetch()}>
-                重试
-              </Button>
-            </div>
+          {rowsQuery.isSuccess && (
+            <ChatMessages
+              teamId={room.teamId}
+              chatId={room.id}
+              roomName={room.name}
+              showSpeakers={room.kind === 'group'}
+              intro={room.kind === 'group' ? room.instructions : (defaultBot?.responsibility ?? undefined)}
+              avatar={avatar}
+              rows={rows}
+              hasEarlier={hasMore}
+              loadingEarlier={loadingEarlier}
+              loadEarlier={() => void handleLoadEarlier()}
+              readOnly={effectiveReadOnly}
+            />
           )}
-          {stop.isError && (
+          {(stop.isError || newContext.isError) && (
             <p className="dsh-readonly-note" role="alert">
-              {describeRequestError(stop.error).description}
+              {describeRequestError(stop.error ?? newContext.error).description}
             </p>
           )}
-          {activeRelay && (
-            <ConversationRelay
-              relay={activeRelay}
-              readOnly={readOnly}
-              hasRunningReply={Boolean(running)}
-              onChange={() => void events.refetch()}
-            />
-          )}
-          <ConversationTodos items={room.todos} />
           <ConversationComposer
             room={room}
-            readOnly={readOnly}
+            readOnly={effectiveReadOnly}
             initialSkillId={initialSkillId}
-            runningId={running?.id}
-            isStopping={stopping}
+            runningId={foregroundRun?.id}
+            isStopping={stop.isPending}
             onStop={(runId) => stop.mutate(runId)}
             onSent={() => {
               if (initialSkillId) onSkillUsed()
               void Promise.all([
-                client.invalidateQueries({ queryKey: messagesOptions(id).queryKey }),
-                client.invalidateQueries({ queryKey: conversationsQueryKey }),
-                events.refetch(),
+                syncBotChatRowsDelta(client, id),
+                client.invalidateQueries({ queryKey: botChatDetailOptions(id).queryKey }),
+                client.invalidateQueries({ queryKey: [...chatsQueryKey, room.teamId] }),
               ])
             }}
           />
-        </TabsContent>
-        <TabsContent value="activity" className="dsh-tab-panel">
-          <div className="dsh-panel-scroll conversation-trace-scroll">
-            {!traceRun && (events.isPending || messages.isPending) ? (
-              <ConversationTrajectorySkeleton />
-            ) : !traceRun && (events.isError || messages.isError) ? (
-              <PageError
-                title="轨迹加载失败"
-                error={events.error ?? messages.error}
-                onRetry={() => void Promise.all([events.refetch(), messages.refetch()])}
-              />
-            ) : (
-              <ConversationTrajectory
-                conversationId={id}
-                run={traceRun}
-                now={now}
-                onStop={!readOnly && running && !stopping ? (runId) => stop.mutate(runId) : undefined}
-                stopError={stop.isError ? describeRequestError(stop.error).description : undefined}
-              />
-            )}
-          </div>
-        </TabsContent>
-      </Tabs>
+        </div>
+      </section>
+
+      {panel === 'routines' && <ChatRoutinesPanel room={room} readOnly={effectiveReadOnly} onClose={closePanel} />}
       {panel === 'settings' && (
         <ConversationSettings
           room={room}
           userId={userId}
           avatar={avatar}
           onClose={closePanel}
-          readOnly={readOnly}
-          busy={active.size > 0}
+          readOnly={effectiveReadOnly}
         />
       )}
     </>

@@ -1,18 +1,17 @@
 import { useDeferredValue, useEffect, useRef, useState } from 'react'
-import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { MessageSquare, UsersRound } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Archive, MessageSquare, ShieldAlert, UsersRound } from 'lucide-react'
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 'react-router'
-import { botInboxOptions, taskQueries } from '@/features/bot-tasks/api/queries'
-import { BotInbox } from '@/features/bot-tasks/ui/bot-inbox'
-import { conversationsOptions, conversationsQueryKey } from '@/features/conversations/api/queries'
+import { botChatsOptions, chatsQueryKey } from '@/features/conversations/api/queries'
+import { useBotStream } from '@/features/conversations/api/use-bot-stream'
+import { ChatApprovalsView } from '@/features/conversations/ui/chat-approvals-view'
 import { ConversationAvatar } from '@/features/conversations/ui/conversation-avatar'
-import { ConversationFilter } from '@/features/conversations/ui/conversation-filter'
 import { ConversationIcon } from '@/features/conversations/ui/conversation-icon'
 import { DirectConversationPicker } from '@/features/conversations/ui/direct-conversation-picker'
 import { NewGroupDialog } from '@/features/conversations/ui/new-group-dialog'
 import { useSession } from '@/features/identity/model/session'
-import { WorkTagDialog } from '@/features/work-tags/ui/work-tag-dialog'
 import { cn } from '@/shared/lib/utils'
+import { Badge } from '@/shared/ui/controls/badge'
 import { Button } from '@/shared/ui/controls/button'
 import {
   DropdownMenu,
@@ -39,12 +38,10 @@ function TeamConversations({
   readOnly: boolean
 }) {
   const [filter, setFilter] = useState('')
+  const [includeArchived, setIncludeArchived] = useState(false)
   const [listOpen, setListOpen] = useState(false)
   const [newDirectOpen, setNewDirectOpen] = useState(false)
   const [newGroupOpen, setNewGroupOpen] = useState(false)
-  const [tagDialogOpen, setTagDialogOpen] = useState(false)
-  const tagOpener = useRef<HTMLButtonElement>(null)
-  const [tagId, setTagId] = useState('')
 
   const conversationOpener = useRef<HTMLButtonElement>(null)
   const client = useQueryClient()
@@ -52,33 +49,44 @@ function TeamConversations({
   const listCloseRef = useRef<HTMLButtonElement>(null)
   const navigate = useNavigate()
   const openNavigation = useOutletContext<(opener: HTMLElement | null) => void>()
-  const inbox = useQuery(botInboxOptions(teamId))
   const [params, setParams] = useSearchParams()
-  const isInbox = params.get('view') === 'inbox'
+  const isApprovals = params.get('view') === 'approvals'
   const linkedSkill = params.get('skill') ?? undefined
   const skillSearch = linkedSkill ? `?skill=${encodeURIComponent(linkedSkill)}` : ''
-  const list = useInfiniteQuery(conversationsOptions(teamId, useDeferredValue(filter.trim()), tagId || undefined))
-  const rooms = list.data?.pages.flatMap(({ data }) => data.items) ?? []
-  const defaultId = !isInbox && !linkedSkill && !filter && !tagId ? rooms[0]?.id : undefined
+
+  const list = useQuery(botChatsOptions(teamId, useDeferredValue(filter.trim()), includeArchived))
+  const rooms = list.data?.data.items ?? []
+  const totalPendingApprovals = list.data?.data.totalPendingApprovals ?? 0
+  const defaultId = !isApprovals && !linkedSkill && !filter ? rooms[0]?.id : undefined
   const selectedId = id ?? defaultId
-  const showListErrorInMain = !isInbox && !selectedId && rooms.length === 0 && list.isError
-  const hasNoConversations = list.isSuccess && rooms.length === 0 && !filter && !tagId
-  let emptyDescription = '从会话列表选择要继续的对话。'
+
+  // 订阅团队单连接 SSE，实时同步会话列表、当前会话记录行与待审批计数。
+  useBotStream(teamId, isApprovals ? undefined : selectedId)
+
+  const showListErrorInMain = !isApprovals && !selectedId && rooms.length === 0 && list.isError
+  const hasNoConversations = list.isSuccess && rooms.length === 0 && !filter && !includeArchived
+  let emptyDescription = '从左侧选择一位智能体或群聊开始协作。'
   if (hasNoConversations) {
-    emptyDescription = readOnly ? '加入会话后，可在这里查看对话。' : '使用会话列表中的加号新建私聊或群组。'
+    emptyDescription = readOnly
+      ? '加入群聊或由成员发起对话后，可在这里查看。'
+      : '点击左上角加号，与智能体开启私聊或新建群聊。'
   } else if (linkedSkill) {
-    emptyDescription = '选择已配置这项技能的会话，技能会带入输入框。'
+    emptyDescription = '选择已配置这项技能的会话，技能会自动填入输入框。'
   }
+
   useEffect(() => {
     if (!id && defaultId) void navigate(`/collaboration/${defaultId}`, { replace: true })
   }, [defaultId, id, navigate])
+
   const closeList = () => {
     setListOpen(false)
     listToggleRef.current?.focus()
   }
+
   useEffect(() => {
     if (listOpen) listCloseRef.current?.focus()
   }, [listOpen])
+
   const listToggle = (
     <Button
       unstyled
@@ -93,19 +101,14 @@ function TeamConversations({
       <ConversationIcon name="menu" />
     </Button>
   )
+
   return (
     <div
       className={cn('collab-layout live-conversations', listOpen && 'mobile-rooms-open')}
       onKeyDown={(event) => {
-        if (
-          event.key === 'Escape' &&
-          listOpen &&
-          !newDirectOpen &&
-          !newGroupOpen &&
-          !tagDialogOpen &&
-          !event.defaultPrevented
-        )
+        if (event.key === 'Escape' && listOpen && !newDirectOpen && !newGroupOpen && !event.defaultPrevented) {
           closeList()
+        }
       }}
     >
       <h1 className="sr-only">协作</h1>
@@ -140,7 +143,7 @@ function TeamConversations({
               type="search"
               className="conversation-search-input h-auto border-0 bg-transparent p-0 shadow-none focus-visible:ring-0"
               aria-label="搜索会话"
-              placeholder="搜索会话"
+              placeholder="搜索私聊或群聊"
               value={filter}
               maxLength={80}
               onChange={(event) => setFilter(event.target.value)}
@@ -156,23 +159,26 @@ function TeamConversations({
               <DropdownMenuContent align="start" sideOffset={8}>
                 <DropdownMenuItem className="min-h-10 gap-3 px-3" onSelect={() => setNewDirectOpen(true)}>
                   <MessageSquare className="size-4 shrink-0" aria-hidden="true" />
-                  新建私聊
+                  私聊智能体
                 </DropdownMenuItem>
                 <DropdownMenuItem className="min-h-10 gap-3 px-3" onSelect={() => setNewGroupOpen(true)}>
                   <UsersRound className="size-4 shrink-0" aria-hidden="true" />
-                  新建群组
+                  新建群聊
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           )}
-          <ConversationFilter
-            teamId={teamId}
-            value={tagId}
-            readOnly={readOnly}
-            triggerRef={tagOpener}
-            onApply={setTagId}
-            onManageTags={() => setTagDialogOpen(true)}
-          />
+          <Button
+            unstyled
+            type="button"
+            className={cn('icon-btn conv-filter-trigger', includeArchived && 'is-active')}
+            aria-label={includeArchived ? '隐藏已归档群聊' : '显示已归档群聊'}
+            aria-pressed={includeArchived}
+            title={includeArchived ? '隐藏已归档群聊' : '显示已归档群聊'}
+            onClick={() => setIncludeArchived((value) => !value)}
+          >
+            <Archive className="size-4" aria-hidden="true" />
+          </Button>
           {listOpen && (
             <Button
               ref={listCloseRef}
@@ -187,21 +193,25 @@ function TeamConversations({
             </Button>
           )}
         </div>
+
         <Button
           type="button"
           variant="ghost"
           unstyled
-          className={cn('inbox-link', isInbox && 'active')}
-          aria-pressed={isInbox}
+          className={cn('inbox-link', isApprovals && 'active')}
+          aria-pressed={isApprovals}
           onClick={() => {
             closeList()
-            void navigate('/collaboration?view=inbox')
+            void navigate('/collaboration?view=approvals')
           }}
         >
-          <ConversationIcon name="inbox" />
-          等你回复
-          {inbox.isSuccess && <span className="counter">{inbox.data.data.count}</span>}
+          <ShieldAlert className="size-4 shrink-0" aria-hidden="true" />
+          待审批
+          <span className={cn('counter', totalPendingApprovals > 0 && 'text-primary font-semibold')}>
+            {totalPendingApprovals}
+          </span>
         </Button>
+
         {list.isPending && <ConversationListSkeleton />}
         {list.isError && !showListErrorInMain && (
           <div className="row flex-wrap small muted" role="status">
@@ -221,17 +231,9 @@ function TeamConversations({
         {list.isSuccess && rooms.length === 0 && !hasNoConversations && (
           <div className="row flex-wrap small muted" role="status">
             没有匹配的会话
-            {tagId && (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  setTagId('')
-                  tagOpener.current?.focus()
-                }}
-              >
-                清除筛选
+            {filter && (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setFilter('')}>
+                清除搜索
               </Button>
             )}
           </div>
@@ -241,44 +243,57 @@ function TeamConversations({
             key={room.id}
             type="button"
             unstyled
-            className={cn('conversation-item', !isInbox && room.id === selectedId && 'active')}
+            className={cn('conversation-item', !isApprovals && room.id === selectedId && 'active')}
             variant="ghost"
-            aria-pressed={!isInbox && room.id === selectedId}
+            aria-pressed={!isApprovals && room.id === selectedId}
             onClick={() => {
               closeList()
               void navigate(`/collaboration/${room.id}${skillSearch}`)
             }}
           >
             <span className="conversation-mark">
-              <ConversationAvatar kind={room.kind} bots={room.botAvatars} />
+              <ConversationAvatar
+                kind={room.kind}
+                bots={
+                  room.botId
+                    ? [
+                        {
+                          id: room.botId,
+                          avatarKey: room.botAvatarKey,
+                          enabled: room.botAvailability !== 'disabled',
+                        },
+                      ]
+                    : []
+                }
+              />
             </span>
             <span className="conversation-summary">
               <span className="conversation-title-row">
                 <strong>{room.name}</strong>
-                {room.lastMessagePreview && (
-                  <time dateTime={room.lastMessageAt}>{clock.format(new Date(room.lastMessageAt))}</time>
+                {room.lastRowAt && <time dateTime={room.lastRowAt}>{clock.format(new Date(room.lastRowAt))}</time>}
+              </span>
+              <span className="chat-sidebar-meta">
+                <small className="min-w-0 flex-1 truncate">
+                  {room.activeRunCount > 0 ? '运行中 · ' : ''}
+                  {room.preview || (room.kind === 'group' ? `${room.memberCount} 位成员` : '还没有消息')}
+                </small>
+                {room.pendingApprovalCount > 0 && (
+                  <Badge variant="default" className="shrink-0">
+                    审批 {room.pendingApprovalCount}
+                  </Badge>
+                )}
+                {room.archivedAt && (
+                  <Badge variant="outline" className="shrink-0">
+                    已归档
+                  </Badge>
                 )}
               </span>
-              <small>
-                {room.workStatus &&
-                  `${room.workStatus === 'running' ? '运行中' : room.workStatus === 'awaiting_reply' ? '等你回复' : '已完成'} ·`}{' '}
-                {room.lastMessagePreview ?? '还没有消息'}
-              </small>
             </span>
           </Button>
         ))}
-        {list.hasNextPage && (
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={list.isFetchingNextPage}
-            onClick={() => void list.fetchNextPage()}
-          >
-            加载更多会话
-          </Button>
-        )}
       </aside>
-      {selectedId && !isInbox ? (
+
+      {selectedId && !isApprovals ? (
         <ConversationRoom
           key={selectedId}
           id={selectedId}
@@ -288,18 +303,19 @@ function TeamConversations({
             updated.delete('skill')
             setParams(updated, { replace: true })
           }}
-
           userId={userId}
           readOnly={readOnly}
           listToggle={listToggle}
         />
-      ) : list.isPending && !isInbox ? (
+      ) : list.isPending && !isApprovals ? (
         <ConversationRoomSkeleton listToggle={listToggle} readOnly={readOnly} />
       ) : (
         <section className="conversation-main dsh-chat">
-          <header className="dsh-chat-header">{listToggle}</header>
-          {isInbox ? (
-            <BotInbox teamId={teamId} />
+          <header className="dsh-chat-header">
+            <div className="dsh-title-row">{listToggle}</div>
+          </header>
+          {isApprovals ? (
+            <ChatApprovalsView teamId={teamId} readOnly={readOnly} />
           ) : showListErrorInMain ? (
             <PageError
               title="会话列表加载失败"
@@ -323,20 +339,7 @@ function TeamConversations({
           )}
         </section>
       )}
-      {tagDialogOpen && (
-        <WorkTagDialog
-          teamId={teamId}
-          onClose={() => {
-            setTagDialogOpen(false)
-            requestAnimationFrame(() => tagOpener.current?.focus())
-          }}
-          onChanged={() => {
-            void client.invalidateQueries({ queryKey: conversationsQueryKey })
-            void client.invalidateQueries({ queryKey: ['bot-conversation'] })
-            void client.invalidateQueries({ queryKey: taskQueries })
-          }}
-        />
-      )}
+
       {newDirectOpen && (
         <DirectConversationPicker
           teamId={teamId}
@@ -365,7 +368,7 @@ function TeamConversations({
           onCreated={(room) => {
             setNewGroupOpen(false)
             closeList()
-            void client.invalidateQueries({ queryKey: conversationsQueryKey })
+            void client.invalidateQueries({ queryKey: [...chatsQueryKey, teamId] })
             void navigate(`/collaboration/${room.id}${skillSearch}`)
           }}
         />
@@ -375,8 +378,8 @@ function TeamConversations({
 }
 
 /**
- * 查看当前团队的协作会话及消息，切换团队时清理当前会话的本地交互状态。
- * @returns 协作会话界面、团队加载占位或无团队提示。
+ * 查看当前团队的云端 GrokBot 协作会话（私聊与群聊），切换团队时重置会话状态。
+ * @returns 协作会话界面、加载骨架或无团队提示。
  */
 export function Component() {
   const { currentTeam, user, role, isReady } = useSession()

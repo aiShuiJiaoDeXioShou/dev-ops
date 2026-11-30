@@ -1,194 +1,147 @@
-import type { ApiSuccessData } from '@dev-ops/api-client'
-import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import type { ApiQuery, ApiSuccessData } from '@dev-ops/api-client'
 import { apiClient } from '@/shared/api/client'
 
-const POLL_WHILE_ACTIVE_MS = 1000
-const POLL_WHILE_IDLE_MS = 10_000
-const POLL_EVENT_BACKLOG_MS = 150
-const EVENT_PAGE_SIZE = 100
-const INLINE_ACTIVITY_LIMIT = 500
+export type BotChatListData = ApiSuccessData<'/api/v1/teams/{teamId}/bot-chats', 'get'>
+export type BotChatListItem = BotChatListData['items'][number]
+export type BotChatDetail = ApiSuccessData<'/api/v1/bot-chats/{chatId}', 'get'>
+export type BotChatRowsData = ApiSuccessData<'/api/v1/bot-chats/{chatId}/rows', 'get'>
+export type BotChatRow = BotChatRowsData['items'][number]
+export type BotApproval = ApiSuccessData<'/api/v1/teams/{teamId}/bot-approvals', 'get'>['items'][number]
+export type BotRoutine = ApiSuccessData<'/api/v1/teams/{teamId}/bot-routines', 'get'>['items'][number]
 
-export type BotConversation = ApiSuccessData<'/api/v1/bot-conversations/{conversationId}', 'get'>
-export type ConversationMessage = ApiSuccessData<
-  '/api/v1/bot-conversations/{conversationId}/messages',
-  'get'
->['items'][number]
-export type ConversationEvents = ApiSuccessData<'/api/v1/bot-conversations/{conversationId}/events', 'get'>
-type RunProgress = {
-  text: string
-  botId?: string
-  createdAt?: string
-  startedAt?: string
-  finishedAt?: string
-  firstOutputAt?: string
-  stopRequested?: boolean
-  status?: string
-  failureMessage?: string
-}
-type EventState = {
-  cursor: string
-  activeRuns: ConversationEvents['activeRuns']
-  activeRelay?: ConversationEvents['activeRelay']
-  progress: Record<string, RunProgress>
-  activity: ConversationEvents['items']
-  hasMore: boolean
-}
+export const chatsQueryKey = ['bot-chats']
+export const chatDetailQueryKey = ['bot-chat-detail']
+export const chatRowsQueryKey = ['bot-chat-rows']
+export const approvalsQueryKey = ['bot-approvals']
+export const routinesQueryKey = ['bot-routines']
 
-export const conversationsQueryKey = ['bot-conversations']
+/** 兼容旧引用名的会话列表查询键。 */
+export const conversationsQueryKey = chatsQueryKey
 
-/** 分页列出指定团队中当前成员可见的会话。 */
-export function conversationsOptions(teamId: string, query: string, tagId?: string) {
-  return infiniteQueryOptions({
-    queryKey: [...conversationsQueryKey, teamId, query, tagId],
-    queryFn: ({ signal, pageParam }) =>
-      apiClient.listBotConversations(teamId, { query, tagId, cursor: pageParam || undefined }, { signal }),
-    initialPageParam: '',
-    getNextPageParam: ({ data }) => data.nextCursor ?? undefined,
-    refetchInterval: POLL_WHILE_IDLE_MS,
-  })
-}
-
-/** 读取当前成员可见的会话详情。 */
-export function conversationOptions(id: string) {
+/** 查询当前团队中用户可见的私聊与群聊列表及待审批总数。 */
+export function botChatsOptions(teamId: string, query?: string, includeArchived = false) {
   return queryOptions({
-    queryKey: ['bot-conversation', id],
-    queryFn: ({ signal }) => apiClient.getBotConversation(id, { signal }),
+    queryKey: [...chatsQueryKey, teamId, query ?? '', includeArchived],
+    queryFn: ({ signal }) =>
+      apiClient.listBotChats(
+        teamId,
+        {
+          ...(query ? { query } : {}),
+          ...(includeArchived ? { includeArchived: true } : {}),
+        },
+        { signal },
+      ),
   })
 }
 
-/** 从最近的消息向前分页，调用方按序号显示。 */
-export function messagesOptions(id: string) {
-  return infiniteQueryOptions({
-    queryKey: ['bot-messages', id],
-    queryFn: ({ signal, pageParam }) => apiClient.listBotMessages(id, { before: pageParam || undefined }, { signal }),
-    initialPageParam: '',
-    getNextPageParam: ({ data }) => data.nextBefore ?? undefined,
+/** 读取单个会话的详情、成员、活跃运行与可用技能候选。 */
+export function botChatDetailOptions(chatId: string) {
+  return queryOptions({
+    queryKey: [...chatDetailQueryKey, chatId],
+    queryFn: ({ signal }) => apiClient.getBotChat(chatId, { signal }),
+    enabled: Boolean(chatId),
+  })
+}
+
+/** 读取会话最新的记录行列表，供单源时间线渲染。 */
+export function botChatRowsOptions(chatId: string) {
+  return queryOptions({
+    queryKey: [...chatRowsQueryKey, chatId],
+    queryFn: ({ signal }) => apiClient.listBotChatRows(chatId, { limit: 80 }, { signal }),
+    enabled: Boolean(chatId),
+  })
+}
+
+/** 查询团队或指定会话的写工具审批记录。 */
+export function botApprovalsOptions(teamId: string, filters?: ApiQuery<'/api/v1/teams/{teamId}/bot-approvals', 'get'>) {
+  return queryOptions({
+    queryKey: [...approvalsQueryKey, teamId, filters ?? {}],
+    queryFn: ({ signal }) => apiClient.listBotApprovals(teamId, filters, { signal }),
+    enabled: Boolean(teamId),
+  })
+}
+
+/** 查询团队或指定会话的自动化任务（Routine）列表。 */
+export function botRoutinesOptions(teamId: string, filters?: ApiQuery<'/api/v1/teams/{teamId}/bot-routines', 'get'>) {
+  return queryOptions({
+    queryKey: [...routinesQueryKey, teamId, filters ?? {}],
+    queryFn: ({ signal }) => apiClient.listBotRoutines(teamId, filters, { signal }),
+    enabled: Boolean(teamId),
   })
 }
 
 /**
- * 安全读取会话事件的可展示文本。
- * @param payload 服务端按事件类型返回的载荷。
- * @param property 需要的字段名。
- * @returns 字段为文本时返回内容，否则返回 undefined。
+ * 合并已有与新增/更新的会话记录行，按 seq 升序去重，保留最新 updatedSeq。
+ * @param existing 当前缓存中的记录行。
+ * @param incoming 增量拉取或前置分页获取的记录行。
+ * @returns 去重并按 seq 升序排列的新数组。
  */
-export function conversationEventText(payload: unknown, property: string) {
-  if (!payload || typeof payload !== 'object') return undefined
-  const value: unknown = Reflect.get(payload, property)
-  return typeof value === 'string' ? value : undefined
+export function mergeChatRows(existing: readonly BotChatRow[], incoming: readonly BotChatRow[]): BotChatRow[] {
+  if (incoming.length === 0) return existing.slice()
+  const byId = new Map<string, BotChatRow>()
+  for (const row of existing) byId.set(row.id, row)
+  for (const row of incoming) {
+    const previous = byId.get(row.id)
+    if (!previous || row.updatedSeq >= previous.updatedSeq) {
+      byId.set(row.id, row)
+    }
+  }
+  return [...byId.values()].sort((left, right) => left.seq - right.seq)
 }
 
-function recordActivity(activity: ConversationEvents['items'], event: ConversationEvents['items'][number]) {
-  if (event.kind === 'output_delta') {
-    const previous = activity.at(-1)
-    if (previous?.kind === event.kind && previous.runId === event.runId) {
-      // 同一段输出只占一个位置，保留首个事件的时间和稳定标识。
-      const text =
-        (conversationEventText(previous.payload, 'text') ?? '') + (conversationEventText(event.payload, 'text') ?? '')
-      activity[activity.length - 1] = { ...previous, payload: { text } }
-      return
-    }
-    activity.push(event)
+/**
+ * 按当前缓存中的 latestUpdatedSeq 增量拉取会话记录行并就地合并，减少全量重绘与网络开销。
+ * @param client React Query 客户端。
+ * @param chatId 目标会话标识。
+ */
+export async function syncBotChatRowsDelta(client: QueryClient, chatId: string): Promise<void> {
+  type Envelope = Awaited<ReturnType<typeof apiClient.listBotChatRows>>
+  const key = botChatRowsOptions(chatId).queryKey
+  const current = client.getQueryData<Envelope>(key)
+  if (!current) {
+    await client.invalidateQueries({ queryKey: key })
     return
   }
-  if (event.kind === 'tool_activity' || event.kind === 'mcp_call_started' || event.kind === 'mcp_call_finished') {
-    activity.push(event)
-  }
-}
-
-/** 按事件游标更新运行状态与增量正文；最终消息从历史记录重新同步。 */
-export function conversationEventsOptions(client: QueryClient, id: string) {
-  const queryKey = ['bot-conversation-events', id]
-  return queryOptions({
-    queryKey,
-    queryFn: async ({ signal }): Promise<EventState> => {
-      const cached = client.getQueryData<EventState>(queryKey)
-      const { data } = await apiClient.listBotConversationEvents(id, { after: cached?.cursor }, { signal })
-      const progress = { ...(data.resetRequired ? undefined : cached?.progress) }
-      const activity = data.resetRequired ? [] : [...(cached?.activity ?? [])]
-      let shouldReloadMessages = data.resetRequired
-      let shouldReloadSettings = false
-      for (const event of data.items) {
-        recordActivity(activity, event)
-        if (event.kind === 'tool_activity' && conversationEventText(event.payload, 'state') === 'model_selected') {
-          shouldReloadSettings = true
-        }
-        if (event.kind === 'message_committed') {
-          const run = progress[event.runId]
-          if (run) progress[event.runId] = { ...run, text: '' }
-          shouldReloadMessages = true
-        }
-        if (event.kind === 'run_status' || event.kind === 'output_delta') {
-          const entry = progress[event.runId] ?? { text: '' }
-          const status = conversationEventText(event.payload, 'status') ?? entry.status
-          const isFinished = status === 'succeeded' || status === 'failed' || status === 'stopped'
-          const payload = event.payload
-          const stopRequested =
-            payload && typeof payload === 'object' ? Reflect.get(payload, 'stopRequested') : undefined
-          progress[event.runId] = {
-            text: entry.text + (conversationEventText(event.payload, 'text') ?? ''),
-            createdAt: entry.createdAt ?? event.createdAt,
-            startedAt: entry.startedAt ?? (status === 'running' ? event.createdAt : undefined),
-            finishedAt: entry.finishedAt ?? (isFinished ? event.createdAt : undefined),
-            firstOutputAt: entry.firstOutputAt ?? (event.kind === 'output_delta' ? event.createdAt : undefined),
-            botId: conversationEventText(event.payload, 'botId') ?? entry.botId,
-            stopRequested: typeof stopRequested === 'boolean' ? stopRequested : entry.stopRequested,
-            status,
-            failureMessage: conversationEventText(event.payload, 'failureMessage') ?? entry.failureMessage,
-          }
-        }
-      }
-      if (shouldReloadMessages) {
-        await client.invalidateQueries({ queryKey: messagesOptions(id).queryKey })
-      }
-      if (shouldReloadSettings) {
-        void client.invalidateQueries({ queryKey: conversationOptions(id).queryKey })
-      }
-      return {
-        cursor: data.cursor,
-        activeRuns: data.activeRuns,
-        activeRelay: data.activeRelay,
-        progress: Object.fromEntries(Object.entries(progress).slice(-200)),
-        activity: activity.slice(-INLINE_ACTIVITY_LIMIT),
-        hasMore: data.items.length >= EVENT_PAGE_SIZE,
-      }
-    },
-    refetchInterval: ({ state }) => {
-      if (state.data?.hasMore) return POLL_EVENT_BACKLOG_MS
-      return state.data?.activeRuns.length || state.data?.activeRelay?.status === 'running'
-        ? POLL_WHILE_ACTIVE_MS
-        : POLL_WHILE_IDLE_MS
-    },
+  const latestUpdatedSeq = current.data.latestUpdatedSeq
+  const response = await apiClient.listBotChatRows(chatId, { afterUpdatedSeq: latestUpdatedSeq, limit: 200 })
+  if (response.data.items.length === 0 && response.data.latestUpdatedSeq <= latestUpdatedSeq) return
+  client.setQueryData<Envelope>(key, (previous) => {
+    if (!previous) return response
+    return {
+      ...previous,
+      data: {
+        items: mergeChatRows(previous.data.items, response.data.items),
+        hasMore: previous.data.hasMore,
+        latestUpdatedSeq: Math.max(previous.data.latestUpdatedSeq, response.data.latestUpdatedSeq),
+      },
+    }
   })
 }
 
 /**
- * 按所选运行增量读取轨迹，逐页补齐长运行的历史。
- * @param client 会话查询缓存。
- * @param conversationId 当前会话。
- * @param runId 要查看的运行。
- * @returns 仅在此运行活动或仍有历史待加载时继续轮询的查询。
+ * 向前加载更早的会话记录行并合并进当前缓存，保持后续增量同步游标不变。
+ * @param client React Query 客户端。
+ * @param chatId 目标会话标识。
+ * @returns 是否成功拉取到更多历史。
  */
-export function conversationTraceOptions(client: QueryClient, conversationId: string, runId: string) {
-  const queryKey = ['bot-conversation-trace', conversationId, runId]
-  return queryOptions({
-    queryKey,
-    queryFn: async ({ signal }): Promise<ConversationEvents & { hasMore: boolean }> => {
-      const cached = client.getQueryData<ConversationEvents>(queryKey)
-      const { data } = await apiClient.listBotConversationEvents(
-        conversationId,
-        { runId, after: cached?.cursor },
-        { signal },
-      )
-      return {
-        ...data,
-        items: [...(data.resetRequired ? [] : (cached?.items ?? [])), ...data.items],
-        hasMore: data.items.length >= EVENT_PAGE_SIZE,
-      }
-    },
-    refetchInterval: ({ state }) => {
-      if (state.data?.hasMore) return POLL_EVENT_BACKLOG_MS
-      return state.data?.activeRuns.some(({ id }) => id === runId) ? POLL_WHILE_ACTIVE_MS : false
-    },
+export async function loadEarlierBotChatRows(client: QueryClient, chatId: string): Promise<boolean> {
+  type Envelope = Awaited<ReturnType<typeof apiClient.listBotChatRows>>
+  const key = botChatRowsOptions(chatId).queryKey
+  const current = client.getQueryData<Envelope>(key)
+  const earliestSeq = current?.data.items[0]?.seq
+  if (!current || !earliestSeq || !current.data.hasMore) return false
+  const response = await apiClient.listBotChatRows(chatId, { beforeSeq: earliestSeq, limit: 80 })
+  client.setQueryData<Envelope>(key, (previous) => {
+    if (!previous) return response
+    return {
+      ...previous,
+      data: {
+        items: mergeChatRows(previous.data.items, response.data.items),
+        hasMore: response.data.hasMore,
+        latestUpdatedSeq: Math.max(previous.data.latestUpdatedSeq, response.data.latestUpdatedSeq),
+      },
+    }
   })
+  return response.data.items.length > 0
 }

@@ -132,4 +132,30 @@ describe('uploadAttachment', () => {
     expect(error).toBeInstanceOf(RequestError)
     expect(describeAttachmentError(error)).toBe('上传超时，请检查网络后重试。')
   })
+
+  it('会话附件通过 bot-chats 路由上传', async () => {
+    let hitPath = ''
+    server.use(
+      http.post('*/api/v1/bot-chats/chat-1/attachments', ({ request }) => {
+        hitPath = new URL(request.url).pathname
+        return success({
+          attachment: {
+            id: 'attachment-chat-1',
+            fileName: '截图.png',
+            sizeBytes: 3,
+            contentType: 'image/png',
+            sha256: 'd'.repeat(64),
+            status: 'temp',
+            uploadedAt: '2026-11-11T00:00:00.000Z',
+          },
+        })
+      }),
+    )
+    const attachment = await uploadAttachment({
+      conversationId: 'chat-1',
+      file: new File(['img'], '截图.png', { type: 'image/png' }),
+    }).promise
+    expect(attachment.id).toBe('attachment-chat-1')
+    expect(hitPath).toBe('/api/v1/bot-chats/chat-1/attachments')
+  })
 })

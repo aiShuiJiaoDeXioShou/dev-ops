@@ -87,7 +87,7 @@ export function uploadAttachment(input: UploadAttachmentInput): AttachmentUpload
   const target =
     'projectId' in input
       ? `projects/${encodeURIComponent(input.projectId)}`
-      : `bot-conversations/${encodeURIComponent(input.conversationId)}`
+      : `bot-chats/${encodeURIComponent(input.conversationId)}`
   const xhr = new XMLHttpRequest()
   const progressListeners: Array<(progress: number) => void> = []
   let settled = false

@@ -29,7 +29,7 @@ export function ConversationListSkeleton({ delay }: { delay?: number }) {
 }
 
 /**
- * 协作对话消息流的交错气泡骨架，还原 Bot 左侧长回复与用户右侧消息的排版。
+ * 协作对话记录流的交错气泡骨架，还原 Bot 左侧长回复与用户右侧消息的排版。
  * @param props.delay 已经过外层延迟时传入 0，其余情况沿用共享延迟。
  * @returns 对话消息区的纯骨架占位。
  */
@@ -79,49 +79,7 @@ export function ConversationMessagesSkeleton({ delay }: { delay?: number }) {
 }
 
 /**
- * 协作轨迹页签的时间线与详情分栏骨架。
- * @param props.delay 已经过外层延迟时传入 0，其余情况沿用共享延迟。
- * @returns 轨迹视图的纯骨架占位。
- */
-export function ConversationTrajectorySkeleton({ delay }: { delay?: number }) {
-  return (
-    <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-hidden p-5">
-      <DelayedLoading pending delay={delay}>
-        <div role="status" aria-busy="true" aria-label="运行轨迹加载中" className="space-y-4">
-          <div className="flex flex-wrap items-center gap-2" aria-hidden="true">
-            <Skeleton width={180} height={32} borderRadius="var(--radius-md)" />
-            <Skeleton width={76} height={28} borderRadius="var(--radius-full)" />
-            <Skeleton width={76} height={28} borderRadius="var(--radius-full)" />
-            <Skeleton width={76} height={28} borderRadius="var(--radius-full)" />
-          </div>
-          <div className="grid gap-4 lg:grid-cols-5" aria-hidden="true">
-            <div className="space-y-3 lg:col-span-2">
-              {[0, 1, 2, 3, 4].map((step) => (
-                <div key={step} className="rounded-lg border border-border p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <Skeleton width={110} height={13} />
-                    <Skeleton width={46} height={11} />
-                  </div>
-                  <Skeleton width="82%" height={11} />
-                </div>
-              ))}
-            </div>
-            <div className="rounded-lg border border-border p-4 space-y-3 lg:col-span-3">
-              <Skeleton width="44%" height={16} />
-              <Skeleton width="94%" height={12} />
-              <Skeleton width="88%" height={12} />
-              <Skeleton width="76%" height={12} />
-              <Skeleton width="100%" height={110} borderRadius="var(--radius-md)" />
-            </div>
-          </div>
-        </div>
-      </DelayedLoading>
-    </div>
-  )
-}
-
-/**
- * 等待会话详情时保留标题、页签、消息流与输入区位置，窄屏仍可通过已就绪的入口打开会话列表。
+ * 等待会话详情时保留标题、记录流与输入区位置，窄屏仍可通过已就绪的入口打开会话列表。
  * @param props.listToggle 可用的窄屏列表入口，首屏尚未建立导航时省略。
  * @param props.readOnly 已知会话为只读时省略输入区占位。
  * @param props.delay 已经过外层延迟时传入 0，其余情况沿用共享延迟。
@@ -151,16 +109,6 @@ export function ConversationRoomSkeleton({
             </div>
           </DelayedLoading>
         </div>
-        <DelayedLoading pending delay={delay}>
-          <div className="dsh-tabs" aria-hidden="true">
-            <div className="dsh-tab">
-              <Skeleton width={32} height={12} />
-            </div>
-            <div className="dsh-tab">
-              <Skeleton width={32} height={12} />
-            </div>
-          </div>
-        </DelayedLoading>
       </header>
       <ConversationMessagesSkeleton delay={delay} />
       {!readOnly && (

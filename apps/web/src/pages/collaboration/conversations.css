@@ -45,6 +45,13 @@
     text-align: left;
   }
 
+  .live-conversations .chat-sidebar-meta {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+
   .conversation-loading-rows {
     display: flex;
     flex-direction: column;
@@ -55,12 +62,7 @@
     background: transparent;
   }
 
-  .conversation-loading-room .dsh-tab {
-    cursor: default;
-  }
-
   .live-conversations .conversation-list-empty {
-    /* 侧栏使用共享空状态的紧凑尺寸。 */
     padding: 20px 12px !important;
   }
 
@@ -81,8 +83,7 @@
 
   .live-conversations .conversation-item.active,
   .live-conversations .dsh-chat-header,
-  .live-conversations .dsh-composer,
-  .live-conversations .traj-detail {
+  .live-conversations .dsh-composer {
     background: var(--background);
   }
 
@@ -92,27 +93,13 @@
   }
 
   .live-conversations .dsh-author,
-  .live-conversations .dsh-running-label {
-    color: var(--foreground);
-  }
-
-  .live-conversations .dsh-stopped,
-  .live-conversations .traj-state.stopped {
-    color: var(--dsh-amber);
-    background: color-mix(in srgb, var(--dsh-amber) 12%, var(--background));
-  }
-
+  .live-conversations .dsh-running-label,
   .live-conversations .dsh-title {
     color: var(--foreground);
   }
 
   .live-conversations .dsh-title-avatar .bot-group-avatar {
     box-sizing: content-box;
-  }
-
-  .live-conversations .dsh-scroll-area[data-state='inactive'],
-  .live-conversations .dsh-tab-panel[data-state='inactive'] {
-    display: none;
   }
 
   .live-conversations .dsh-chat-scroll.is-empty {
@@ -130,35 +117,12 @@
     overflow-wrap: anywhere;
   }
 
-  .live-conversations .dsh-tabs {
-    width: auto;
-    justify-content: start;
-    padding-inline: 10px;
-    margin-inline: -10px;
-  }
-
-  .live-conversations .dsh-tab.tab {
-    align-items: center;
-    border: 0;
-    background: transparent;
-  }
-
-  .live-conversations .dsh-tab[data-state='active'] {
-    color: var(--dsh-blue);
-  }
-
-  .live-conversations .dsh-tab[data-state='active']::after {
-    background: var(--dsh-blue);
-  }
-
   .live-conversations .dsh-composer {
     position: relative;
   }
 
   .live-conversations .dsh-composer-input {
-    /* 工作区根字号为 14px，输入区需要独立放大提示和正文。 */
     --text-base: 16px;
-    /* 共享文本域绘制手柄；对话按原型由内容撑高。 */
     background-image: none !important;
     line-height: 24px;
     field-sizing: content;
@@ -208,6 +172,295 @@
     .live-conversations .dsh-send.dsh-stop:hover:not(:disabled) {
       background: color-mix(in srgb, var(--primary) 85%, var(--background));
     }
+  }
+
+  /* 单源时间线卡片与元信息样式 */
+  .live-conversations .chat-row-header {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 6px;
+  }
+
+  .live-conversations .chat-row-speaker {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--text-sm);
+    color: var(--foreground);
+  }
+
+  .live-conversations .chat-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 8px;
+    color: var(--quiet);
+    font-size: var(--text-xs);
+  }
+
+  .live-conversations .chat-row-copy {
+    opacity: 0.7;
+  }
+
+  .live-conversations .chat-row-copy:is(:hover, :focus-visible) {
+    opacity: 1;
+  }
+
+  .live-conversations .chat-inline-error {
+    margin-top: 8px;
+    color: var(--destructive);
+    font-size: var(--text-xs);
+    overflow-wrap: anywhere;
+  }
+
+  .live-conversations .chat-thinking-box {
+    margin-bottom: 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--secondary);
+  }
+
+  .live-conversations .chat-thinking-summary {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 6px 10px;
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .live-conversations .chat-thinking-summary::-webkit-details-marker,
+  .live-conversations .chat-tool-summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .live-conversations .chat-disclosure-chevron {
+    margin-inline-start: auto;
+    transition: transform 150ms ease;
+  }
+
+  .live-conversations details[open] > summary .chat-disclosure-chevron {
+    transform: rotate(180deg);
+  }
+
+  .live-conversations .chat-thinking-body {
+    padding: 0 10px 10px;
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+    line-height: 1.6;
+  }
+
+  .live-conversations .chat-tool-card {
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--secondary);
+    overflow: hidden;
+  }
+
+  .live-conversations .chat-tool-summary {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 8px 12px;
+    font-size: var(--text-sm);
+    cursor: pointer;
+    list-style: none;
+  }
+
+  .live-conversations .chat-tool-icon {
+    display: inline-flex;
+    color: var(--muted-foreground);
+  }
+
+  .live-conversations .chat-tool-card[data-status='running'] .chat-tool-icon {
+    color: var(--primary);
+  }
+
+  .live-conversations .chat-tool-card[data-status='succeeded'] .chat-tool-icon {
+    color: var(--success);
+  }
+
+  .live-conversations .chat-tool-card[data-status='failed'] .chat-tool-icon,
+  .live-conversations .chat-tool-card[data-status='rejected'] .chat-tool-icon {
+    color: var(--destructive);
+  }
+
+  .live-conversations .chat-tool-title {
+    min-width: 0;
+    flex: 1;
+    font-weight: 500;
+    color: var(--foreground);
+    overflow-wrap: anywhere;
+  }
+
+  .live-conversations .chat-tool-status {
+    font-size: var(--text-xs);
+    color: var(--muted-foreground);
+  }
+
+  .live-conversations .chat-tool-body {
+    display: grid;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--background);
+  }
+
+  .live-conversations .chat-tool-block {
+    display: grid;
+    gap: 4px;
+  }
+
+  .live-conversations .chat-pre-box {
+    margin: 0;
+    padding: 8px 10px;
+    max-height: 220px;
+    overflow: auto;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    background: var(--muted);
+    color: var(--foreground);
+    font-size: var(--text-xs);
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .live-conversations .chat-approval-card {
+    display: grid;
+    gap: 10px;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--card);
+  }
+
+  .live-conversations .chat-approval-card[data-status='pending'] {
+    border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+    background: color-mix(in srgb, var(--primary) 4%, var(--card));
+  }
+
+  .live-conversations .chat-approval-head,
+  .live-conversations .chat-subagent-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .live-conversations .chat-approval-actions-wrap {
+    display: grid;
+    gap: 8px;
+    padding-top: 4px;
+  }
+
+  .live-conversations .chat-approval-buttons {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .live-conversations .chat-subagent-card {
+    display: grid;
+    gap: 8px;
+    padding: 12px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--secondary);
+  }
+
+  .live-conversations .chat-routine-banner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    text-align: center;
+    padding-block: 4px;
+  }
+
+  .live-conversations .chat-routine-pill {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-full);
+    background: var(--secondary);
+    font-size: var(--text-xs);
+  }
+
+  .live-conversations .chat-divider {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-block: 8px;
+    color: var(--quiet);
+    font-size: var(--text-xs);
+  }
+
+  .live-conversations .chat-divider::before,
+  .live-conversations .chat-divider::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background: var(--border);
+  }
+
+  .live-conversations .chat-system-notice {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--secondary);
+    color: var(--muted-foreground);
+    font-size: var(--text-xs);
+  }
+
+  .live-conversations .chat-system-notice[data-level='error'] {
+    border-color: color-mix(in srgb, var(--destructive) 40%, var(--border));
+    color: var(--destructive);
+  }
+
+  .live-conversations .chat-system-notice[data-level='warning'] {
+    border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+    color: var(--warning);
+  }
+
+  .live-conversations .chat-routine-form {
+    display: grid;
+    gap: 12px;
+    padding: 12px;
+    margin-block: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--background);
+  }
+
+  .live-conversations .chat-routine-list {
+    display: grid;
+    gap: 10px;
+    margin-top: 12px;
+  }
+
+  .live-conversations .chat-routine-item {
+    display: grid;
+    gap: 6px;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-xl);
+    background: var(--background);
+  }
+
+  .live-conversations .chat-approvals-view {
+    padding: 24px;
   }
 
   .conversation-icon {
@@ -278,26 +531,8 @@
     border: 0;
   }
 
-  /* 会话筛选沿用首页的漏斗图标，与侧栏图标按钮同尺寸；已应用条件时用主色提示，避免常驻文字。 */
   .live-conversations .conv-filter-trigger.is-active {
     color: var(--primary);
-  }
-
-  /* 面板通过 portal 挂在 body 上，选择器不能挂在 .live-conversations 之下。 */
-  .conv-filter-panel {
-    box-sizing: border-box;
-    width: min(288px, calc(100vw - 24px));
-    max-height: var(--radix-popover-content-available-height);
-    overflow-y: auto;
-    padding: 16px;
-  }
-
-  .live-conversations .work-task-panel .work-properties {
-    grid-template-columns: 90px minmax(0, 1fr);
-  }
-
-  .live-conversations .work-task-panel > .form-grid {
-    margin-top: 12px;
   }
 
   .live-conversations .md-body {
@@ -320,109 +555,10 @@
     overflow-wrap: anywhere;
   }
 
-  /* 失败原因跟随触发消息展示：放在用户气泡下方，随历史滚动，不再常驻消息末尾。 */
-  .live-conversations .dsh-user-failure {
-    max-width: min(calc(748px * 0.7), 82%);
-    color: var(--dsh-red);
-    font-size: var(--text-xs);
-    line-height: 18px;
-    text-align: right;
-    overflow-wrap: anywhere;
-  }
-
-  .live-conversations .dsh-answer-footer {
-    min-height: 48px;
-    margin-top: 12px;
-    color: var(--quiet);
-    font-size: var(--text-xs);
-  }
-
-  .live-conversations .dsh-answer-controls {
-    display: flex;
-    align-items: center;
-    flex-wrap: wrap;
-    gap: 8px;
-    opacity: 0;
-    transition: opacity 150ms;
-  }
-
-  .live-conversations .dsh-answer-footer:hover .dsh-answer-controls,
-  .live-conversations .dsh-answer-footer:has([aria-expanded='true']) .dsh-answer-controls,
-  .live-conversations .dsh-answer-footer:focus-within .dsh-answer-controls {
-    opacity: 1;
-  }
-
-  .live-conversations .dsh-answer-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-width: 32px;
-    min-height: 32px;
-    border-radius: var(--radius-sm);
-  }
-
-  .live-conversations .dsh-answer-action:hover,
-  .live-conversations .dsh-answer-action[aria-pressed='true'] {
-    color: var(--primary);
-    background: var(--muted);
-  }
-
-  .live-conversations .dsh-answer-controls svg {
-    width: 16px;
-    height: 16px;
-    stroke-width: 1.5;
-  }
-
-  .live-conversations .dsh-answer-usage {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 6px 8px;
-    background: var(--muted);
-    border-radius: var(--radius-sm);
-  }
-
-  @media (hover: none), (pointer: coarse), (width <= 700px) {
-    .live-conversations .dsh-answer-controls {
-      opacity: 1;
-    }
-  }
-
   @media (prefers-reduced-motion: reduce) {
-    .live-conversations .dsh-answer-controls {
+    .live-conversations .chat-disclosure-chevron {
       transition: none;
     }
-  }
-
-  .live-conversations .task-supplement {
-    margin-top: 14px;
-    color: var(--muted-foreground);
-    font-size: 12px;
-  }
-
-  .live-conversations .task-supplement .task-actions {
-    margin: 8px 0 0;
-  }
-
-  .live-conversations .traj-overview {
-    width: 100%;
-    fill: var(--dsh-blue);
-  }
-
-  .live-conversations rect.traj-seg.tool {
-    fill: var(--success);
-  }
-
-  .live-conversations rect.traj-seg.failed {
-    fill: var(--dsh-red);
-  }
-
-  .live-conversations rect.traj-seg.interrupted {
-    fill: var(--dsh-amber);
-  }
-
-  .live-conversations rect.traj-seg.pending {
-    fill: var(--accent);
   }
 
   @media (width > 700px) {
@@ -435,12 +571,6 @@
   }
 
   @media (width <= 700px) {
-    .live-conversations .dsh-tabs {
-      gap: 22px;
-      margin-inline: -8px;
-      padding-inline: 8px;
-    }
-
     .live-conversations.mobile-rooms-open > .conversation-list {
       background: var(--background);
     }
@@ -448,6 +578,10 @@
     .live-conversations .mobile-rooms-backdrop {
       width: 100%;
       height: 100%;
+    }
+
+    .live-conversations .chat-approvals-view {
+      padding: 16px;
     }
 
     .live-conversations .mention-results button > small {

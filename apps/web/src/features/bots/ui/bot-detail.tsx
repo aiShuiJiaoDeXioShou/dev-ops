@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createIdempotencyKey } from '@dev-ops/api-client'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cpu, Layers, MessageSquare, Pencil, Shield, SquareTerminal, User, X } from 'lucide-react'
+import { Brain, Cpu, Layers, MessageSquare, Pencil, Shield, Trash2, User, Wrench, X } from 'lucide-react'
 import { apiClient } from '@/shared/api/client'
 import { describeRequestError } from '@/shared/api/errors'
 import {
@@ -15,18 +15,21 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from '@/shared/ui/controls/alert-dialog'
-import { Button } from '@/shared/ui/controls/button'
+import { Button, buttonVariants } from '@/shared/ui/controls/button'
 import { Skeleton } from '@/shared/ui/controls/skeleton'
 import { DetailSheetSkeleton } from '@/shared/ui/page-skeleton'
 import { EmptyState, PageError } from '@/shared/ui/page-state'
+import { Tag } from '@/shared/ui/tag'
 import { useToast } from '@/shared/ui/toast'
 import { useOpenDirectConversation } from '@/features/conversations/api/open-direct'
 import { skillListQueryOptions } from '@/features/knowledge/api/queries'
 import { botDetailQueryOptions, botQueryKey } from '../api/queries'
+import { botApprovalModeLabel, botDomainLabel, botThinkingLabel } from '../model/domains'
 import { BotAvatar } from './bot-avatar'
 import { BotForm } from './bot-form'
 import { BotModelForm } from './bot-model-form'
 import { BotStatus } from './bot-status'
+import { BotToolPolicies } from './bot-tool-policies'
 
 interface BotDetailProps {
   botId: string
@@ -38,7 +41,7 @@ interface BotDetailProps {
 }
 
 /**
- * 在智能体详情侧栏查看配置、绑定模型、启停或打开对话；执行过程统一在会话轨迹中查看。
+ * 在智能体详情侧栏查看配置、绑定模型、能力域、自动放行规则、启停、删除或打开长期私聊。
  * @param props 智能体与团队标识、当前用户、编辑和绑定权限及关闭回调。
  * @returns 具有加载、失败、重试与只读状态的详情侧栏；关闭后归还打开入口的焦点。
  */
@@ -80,6 +83,24 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
       showToast(data.status === 'enabled' ? '智能体已启用' : '智能体已停用', 'success')
     },
   })
+
+  const remove = useMutation({
+    mutationFn: () => {
+      if (!bot) throw new Error('智能体配置尚未加载')
+      return apiClient.removeBot(
+        bot.id,
+        { configVersion: bot.configVersion },
+        { idempotencyKey: createIdempotencyKey() },
+      )
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: botQueryKey })
+      showToast('智能体已删除', 'success')
+      onClose()
+    },
+  })
+
+  const actionError = toggle.error ?? remove.error
 
   return (
     <aside
@@ -147,11 +168,6 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
               </dt>
               <dd>{bot.ownerName ?? '未找到成员'}</dd>
               <dt>
-                <SquareTerminal className="icon fill-none stroke-current stroke-2" aria-hidden="true" />
-                运行环境
-              </dt>
-              <dd>团队执行器</dd>
-              <dt>
                 <Cpu className="icon fill-none stroke-current stroke-2" aria-hidden="true" />
                 模型
               </dt>
@@ -181,10 +197,30 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
                 </div>
               </dd>
               <dt>
-                <Shield className="icon fill-none stroke-current stroke-2" aria-hidden="true" />
-                使用范围
+                <Brain className="icon fill-none stroke-current stroke-2" aria-hidden="true" />
+                推理深度
               </dt>
-              <dd>独立 Bot</dd>
+              <dd>{botThinkingLabel(bot.thinkingLevel)}</dd>
+              <dt>
+                <Shield className="icon fill-none stroke-current stroke-2" aria-hidden="true" />
+                写操作审批
+              </dt>
+              <dd>{botApprovalModeLabel(bot.approvalMode)}</dd>
+              <dt>
+                <Wrench className="icon fill-none stroke-current stroke-2" aria-hidden="true" />
+                平台能力域
+              </dt>
+              <dd>
+                {bot.enabledDomains.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {bot.enabledDomains.map((domain) => (
+                      <Tag key={domain}>{botDomainLabel(domain)}</Tag>
+                    ))}
+                  </div>
+                ) : (
+                  <span className="quiet">未启用任何平台工具</span>
+                )}
+              </dd>
             </dl>
             <div className="agent-section">
               <h3>
@@ -212,10 +248,14 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
                 ))}
               </div>
             </div>
+            <div className="agent-section">
+              <h3>写工具自动放行规则</h3>
+              <BotToolPolicies botId={bot.id} botName={bot.name} canWrite={canEdit} />
+            </div>
           </div>
-          {toggle.error && (
+          {actionError && (
             <p role="alert" className="mx-5 text-sm text-destructive">
-              {describeRequestError(toggle.error).description}
+              {describeRequestError(actionError).description}
             </p>
           )}
           {canEdit && (
@@ -223,7 +263,7 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
               <Button
                 type="button"
                 className="btn"
-                disabled={openConversation.isPending}
+                disabled={openConversation.isPending || remove.isPending}
                 onClick={() =>
                   openConversation.mutate(botId, {
                     onError: (error) => showToast(describeRequestError(error).description, 'error'),
@@ -231,13 +271,13 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
                 }
               >
                 <MessageSquare className="size-4" aria-hidden="true" />
-                {openConversation.isPending ? '正在打开…' : '打开对话'}
+                {openConversation.isPending ? '正在打开…' : '打开私聊'}
               </Button>
               <Button
                 type="button"
                 className="btn"
                 variant="outline"
-                disabled={toggle.isPending}
+                disabled={toggle.isPending || remove.isPending}
                 onClick={() => setEditing(true)}
               >
                 <Pencil className="size-4" aria-hidden="true" />
@@ -246,7 +286,12 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
               {bot.status === 'enabled' ? (
                 <AlertDialog>
                   <AlertDialogTrigger asChild>
-                    <Button type="button" className="btn" variant="outline" disabled={toggle.isPending}>
+                    <Button
+                      type="button"
+                      className="btn"
+                      variant="outline"
+                      disabled={toggle.isPending || remove.isPending}
+                    >
                       停用智能体
                     </Button>
                   </AlertDialogTrigger>
@@ -254,13 +299,13 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
                     <AlertDialogHeader>
                       <AlertDialogTitle>停用 {bot.name}？</AlertDialogTitle>
                       <AlertDialogDescription>
-                        已排队的运行会取消，正在执行的运行会收到停止请求。未完成任务会标为受阻，历史记录会保留。
+                        已排队的运行与待审批请求会被取消，正在执行的运行会收到停止请求，历史聊天记录会保留。
                       </AlertDialogDescription>
                     </AlertDialogHeader>
                     <AlertDialogFooter>
                       <AlertDialogCancel>取消</AlertDialogCancel>
                       <AlertDialogAction
-                        className="bg-destructive text-destructive-foreground"
+                        className={buttonVariants({ variant: 'destructive' })}
                         onClick={() => toggle.mutate()}
                       >
                         确认停用
@@ -273,12 +318,43 @@ export function BotDetail({ botId, teamId, userId, canEdit, canBindModel, onClos
                   type="button"
                   className="btn"
                   variant="outline"
-                  disabled={toggle.isPending}
+                  disabled={toggle.isPending || remove.isPending}
                   onClick={() => toggle.mutate()}
                 >
                   启用智能体
                 </Button>
               )}
+              <AlertDialog>
+                <AlertDialogTrigger asChild>
+                  <Button
+                    type="button"
+                    className="btn"
+                    variant="ghost"
+                    disabled={toggle.isPending || remove.isPending}
+                    aria-label={`删除智能体 ${bot.name}`}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    删除
+                  </Button>
+                </AlertDialogTrigger>
+                <AlertDialogContent>
+                  <AlertDialogHeader>
+                    <AlertDialogTitle>删除智能体「{bot.name}」？</AlertDialogTitle>
+                    <AlertDialogDescription>
+                      删除后该智能体将从列表中移除、停止运行并暂停关联自动化任务，名称会立即释放可再次创建，历史记录仍按审计保留。
+                    </AlertDialogDescription>
+                  </AlertDialogHeader>
+                  <AlertDialogFooter>
+                    <AlertDialogCancel>取消</AlertDialogCancel>
+                    <AlertDialogAction
+                      className={buttonVariants({ variant: 'destructive' })}
+                      onClick={() => remove.mutate()}
+                    >
+                      确认删除
+                    </AlertDialogAction>
+                  </AlertDialogFooter>
+                </AlertDialogContent>
+              </AlertDialog>
             </div>
           )}
           {bindingModel && <BotModelForm bot={bot} onClose={() => setBindingModel(false)} />}

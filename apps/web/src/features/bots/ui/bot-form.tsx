@@ -32,6 +32,15 @@ import { Select } from '@/shared/ui/controls/select'
 import { Textarea } from '@/shared/ui/controls/textarea'
 import { useToast } from '@/shared/ui/toast'
 import { botQueryKey, type BotView } from '../api/queries'
+import {
+  BOT_APPROVAL_MODES,
+  BOT_PLATFORM_DOMAINS,
+  BOT_THINKING_LEVELS,
+  DEFAULT_BOT_PLATFORM_DOMAINS,
+  type BotApprovalMode,
+  type BotPlatformDomain,
+  type BotThinkingLevel,
+} from '../model/domains'
 import { useBotModelSelection } from '../model/use-bot-model-selection'
 import { BotModelFields } from './bot-model-fields'
 
@@ -42,6 +51,10 @@ interface BotFormProps {
   canBindModel?: boolean
   inline?: boolean
   onClose: () => void
+}
+
+function sameStringSet(left: readonly string[], right: readonly string[]) {
+  return left.length === right.length && left.every((item) => right.includes(item))
 }
 
 /**
@@ -56,9 +69,17 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
   const members = useQuery(teamMembersQueryOptions(teamId))
   const defaultOwner = bot?.ownerUserId ?? defaultOwnerId
   const skillCatalog = useInfiniteQuery(skillChoicesOptions(teamId))
-  const [selectedSkills, setSelectedSkills] = useState(bot?.skillIds ?? [])
-  const changedSkills =
-    selectedSkills.length !== (bot?.skillIds.length ?? 0) || selectedSkills.some((id) => !bot?.skillIds.includes(id))
+  const initialSkills = bot?.skillIds ?? []
+  const initialDomains: BotPlatformDomain[] = bot?.enabledDomains ?? DEFAULT_BOT_PLATFORM_DOMAINS
+  const initialThinking: BotThinkingLevel = bot?.thinkingLevel ?? 'medium'
+  const initialApprovalMode: BotApprovalMode = bot?.approvalMode ?? 'ask'
+
+  const [selectedSkills, setSelectedSkills] = useState<string[]>(initialSkills)
+  const [enabledDomains, setEnabledDomains] = useState<BotPlatformDomain[]>(initialDomains)
+  const [thinkingLevel, setThinkingLevel] = useState<BotThinkingLevel>(initialThinking)
+  const [approvalMode, setApprovalMode] = useState<BotApprovalMode>(initialApprovalMode)
+  const changedSkills = !sameStringSet(selectedSkills, initialSkills)
+  const changedDomains = !sameStringSet(enabledDomains, initialDomains)
   const skills = skillCatalog.data?.pages.flatMap(({ data }) => data.items) ?? []
   const selectableSkills = skills.filter(
     (skill) => skill.source !== 'platform' && (skill.enabled || selectedSkills.includes(skill.id)),
@@ -85,6 +106,9 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
         responsibility: responsibility.trim(),
         instructions,
         ownerUserId,
+        thinkingLevel,
+        approvalMode,
+        enabledDomains,
         ...(changedSkills ? { skillIds: selectedSkills } : {}),
       }
       const options = { idempotencyKey: createIdempotencyKey() }
@@ -107,6 +131,9 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
     responsibility !== (bot?.responsibility ?? '') ||
     instructions !== (bot?.instructions ?? '') ||
     ownerUserId !== defaultOwner ||
+    thinkingLevel !== initialThinking ||
+    approvalMode !== initialApprovalMode ||
+    changedDomains ||
     !!modelSelection.connectionId ||
     changedSkills
 
@@ -145,7 +172,7 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
               value={responsibility}
               onChange={(event) => setResponsibility(event.target.value)}
               maxLength={4000}
-              placeholder="例如：产品助手"
+              placeholder="例如：研发效能助手"
               required
             />
           </label>
@@ -168,16 +195,62 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
               ))}
             </Select>
           </label>
+          <label className="field" htmlFor={`${id}-thinking`}>
+            <span>推理深度</span>
+            <Select
+              id={`${id}-thinking`}
+              value={thinkingLevel}
+              onChange={(event) => {
+                const value = event.target.value as BotThinkingLevel
+                if (BOT_THINKING_LEVELS.some((item) => item.key === value)) setThinkingLevel(value)
+              }}
+            >
+              {BOT_THINKING_LEVELS.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="field full" htmlFor={`${id}-approval`}>
+            <span>写操作审批策略</span>
+            <Select
+              id={`${id}-approval`}
+              value={approvalMode}
+              onChange={(event) => setApprovalMode(event.target.value === 'never' ? 'never' : 'ask')}
+            >
+              {BOT_APPROVAL_MODES.map((item) => (
+                <option key={item.key} value={item.key}>
+                  {item.label} — {item.description}
+                </option>
+              ))}
+            </Select>
+          </label>
           {members.isError && (
             <Button type="button" variant="outline" onClick={() => void members.refetch()}>
               重试加载成员
             </Button>
           )}
-          <div className="field">
-            <span>运行环境</span>
-            <span className="runtime-cell">团队执行器</span>
-          </div>
           {canSelectModel && <BotModelFields selection={modelSelection} isOptional isSaving={mutation.isPending} />}
+          <fieldset className="field full">
+            <legend>授权调用的平台能力域</legend>
+            <div className="work-checks">
+              {BOT_PLATFORM_DOMAINS.map((domain) => (
+                <label className="row" key={domain.key} title={domain.description}>
+                  <Checkbox
+                    checked={enabledDomains.includes(domain.key)}
+                    onCheckedChange={(checked) => {
+                      setEnabledDomains((previous) =>
+                        checked === true ? [...previous, domain.key] : previous.filter((item) => item !== domain.key),
+                      )
+                    }}
+                  />
+                  <span>{domain.label}</span>
+                </label>
+              ))}
+            </div>
+            <p className="small muted">只读工具自动执行，写操作遵循上方审批策略并以触发成员权限校验。</p>
+          </fieldset>
           <label className="field full" htmlFor={`${id}-instructions`}>
             <span>职责说明</span>
             <Textarea
@@ -205,7 +278,7 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
                     checked={selectedSkills.includes(skill.id)}
                     onCheckedChange={(checked) => {
                       setSelectedSkills((previous) =>
-                        checked === true ? [...previous, skill.id] : previous.filter((id) => id !== skill.id),
+                        checked === true ? [...previous, skill.id] : previous.filter((item) => item !== skill.id),
                       )
                     }}
                   />
@@ -275,7 +348,7 @@ export function BotForm({ teamId, bot, defaultOwnerId, canBindModel = false, inl
       <DialogContent layout="form">
         <DialogFormHeader>
           <DialogTitle>{bot ? '编辑智能体' : '创建智能体'}</DialogTitle>
-          <DialogDescription className="sr-only">设置智能体的职责、负责人和运行指令。</DialogDescription>
+          <DialogDescription className="sr-only">设置智能体的职责、能力域、审批模式和运行指令。</DialogDescription>
         </DialogFormHeader>
         {form}
         {discardDialog}
