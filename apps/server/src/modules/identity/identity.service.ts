@@ -9,6 +9,7 @@ import { appendActivity } from '../collaboration/collaboration.service.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { displayAvatar } from './identity.avatar.ts'
 import type { IdentityAuth } from './identity.auth.ts'
+import { resetUserPasswordByEmail } from './identity.password.ts'
 import {
   countActiveAdmins,
   findInvitationById,
@@ -453,6 +454,11 @@ export function createIdentityService(deps: IdentityServiceDeps) {
     }
   }
 
+  async function resetUserPasswordAsRoot(rootUser: SessionUser, input: { email: string; newPassword: string }) {
+    await requirePlatformAdmin(db, rootUser.id)
+    return resetUserPasswordByEmail(db, auth, input.email, input.newPassword)
+  }
+
   async function listMyTeams(user: SessionUser) {
     const rows = await listTeamsForUser(db, user.id)
     return rows.map((row) => ({ ...row, role: toTeamRole(row.role) }))
@@ -465,6 +471,7 @@ export function createIdentityService(deps: IdentityServiceDeps) {
 
   return {
     createTeamAsRoot,
+    resetUserPasswordAsRoot,
     inviteMember,
     resendInvitation,
     revokeInvitation,

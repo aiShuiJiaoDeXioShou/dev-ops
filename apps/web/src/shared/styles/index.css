@@ -591,7 +591,7 @@
   --red: #ce5252;
 }
 
-.dark :is(.shell, .knowledge-dialog) {
+.dark :is(.shell, .login-shell, .auth-shell, .knowledge-dialog) {
   --blue: var(--primary);
   --blue-soft: color-mix(in srgb, var(--primary) 14%, var(--background));
   --bg: var(--background);
@@ -601,6 +601,208 @@
   --ink: var(--foreground);
   --quiet: var(--muted-foreground);
   --line: var(--border);
+  --green: var(--success);
+  --amber: var(--warning);
+  --red: var(--destructive);
+}
+
+/* 认证页品牌、成功反馈与深色主题适配，避免深色模式下卡片或输入区残留白底。 */
+.auth-brand {
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.field-success {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--success) 32%, var(--border));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--success) 10%, var(--card));
+  color: var(--success);
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+.dark .auth-shell {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.dark .auth-card {
+  background: var(--card);
+  border-color: var(--border);
+  box-shadow: 0 12px 36px color-mix(in srgb, var(--background) 65%, transparent);
+}
+
+.dark .auth-card h1,
+.dark .auth-brand,
+.dark .auth-shell .field {
+  color: var(--foreground);
+}
+
+.dark :is(.auth-brand, .login-brand, .login-card-brand) img {
+  filter: invert(1);
+}
+
+.dark .auth-shell .info-box {
+  background: var(--muted);
+  border: 1px solid var(--border);
+  color: var(--muted-foreground);
+}
+
+.dark .auth-shell .info-box strong {
+  color: var(--foreground);
+}
+
+.dark .auth-success {
+  border-color: color-mix(in srgb, var(--success) 32%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, var(--card));
+  color: var(--foreground);
+}
+
+.dark .auth-demo {
+  background: var(--muted);
+  border-color: var(--border);
+  color: var(--muted-foreground);
+}
+
+.dark .login-shell {
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.dark .login-stage {
+  background: linear-gradient(150deg, var(--background) 0%, var(--card) 58%, var(--sidebar) 100%);
+}
+
+.dark .login-stage::before {
+  background-image: radial-gradient(color-mix(in srgb, var(--muted-foreground) 35%, transparent) 1px, transparent 1px);
+  opacity: 0.35;
+}
+
+.dark .login-stage::after {
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--primary) 16%, transparent) 0%,
+    color-mix(in srgb, var(--primary) 6%, transparent) 40%,
+    transparent 70%
+  );
+}
+
+.dark .login-brand,
+.dark .login-stage h2,
+.dark .login-collab-name strong,
+.dark .login-message strong,
+.dark .login-card,
+.dark .login-card-brand,
+.dark .login-card h1 {
+  color: var(--foreground);
+}
+
+.dark .login-bot-badge {
+  background: color-mix(in srgb, var(--primary) 18%, var(--card));
+  color: var(--primary);
+}
+
+.dark .login-bot-note p,
+.dark .login-collab-name small,
+.dark .login-message p,
+.dark .login-message time,
+.dark .login-principles,
+.dark .login-card-brand span,
+.dark .login-card .auth-sub,
+.dark .login-form .auth-row,
+.dark .login-invite,
+.dark .login-trust,
+.dark .login-side-foot {
+  color: var(--muted-foreground);
+}
+
+.dark .login-collab {
+  border-color: var(--border);
+  background: var(--card);
+  box-shadow: 0 18px 55px color-mix(in srgb, var(--background) 70%, transparent);
+}
+
+.dark .login-collab-head,
+.dark .login-message + .login-message,
+.dark .login-invite {
+  border-color: var(--border);
+}
+
+.dark .login-collab-icon {
+  background: color-mix(in srgb, var(--primary) 16%, var(--card));
+  color: var(--primary);
+}
+
+.dark .login-collab-status {
+  border-color: color-mix(in srgb, var(--success) 32%, var(--border));
+  background: color-mix(in srgb, var(--success) 12%, var(--card));
+  color: var(--success);
+}
+
+.dark .login-collab-avatars img {
+  border-color: var(--card);
+  background: var(--card);
+}
+
+.dark .login-task {
+  border-color: var(--border);
+  background: var(--muted);
+  color: var(--foreground);
+}
+
+.dark .login-task .icon {
+  color: var(--primary);
+}
+
+.dark .login-task .login-task-chip {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--muted-foreground);
+}
+
+.dark .login-principles li + li::before {
+  background: var(--border);
+}
+
+.dark .login-side {
+  border-color: var(--border);
+  background: var(--card);
+  color: var(--foreground);
+}
+
+.dark .login-form .field {
+  color: var(--foreground);
+}
+
+.dark .login-form .field input {
+  border-color: var(--input);
+  background: color-mix(in srgb, var(--input) 30%, var(--background));
+  color: var(--foreground);
+}
+
+.dark .login-form .field input::placeholder {
+  color: var(--muted-foreground);
+}
+
+.dark .login-form .field input:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+.dark .login-form .auth-row a,
+.dark .login-invite a {
+  color: var(--primary);
+}
+
+.dark .login-submit {
+  background: var(--primary);
+  color: var(--primary-foreground);
+}
+
+.dark .login-submit:hover {
+  background: color-mix(in srgb, var(--primary) 88%, var(--foreground));
 }
 
 .dark .shell .user:hover {

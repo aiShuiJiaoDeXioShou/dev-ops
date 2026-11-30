@@ -19,6 +19,7 @@ const rules: readonly Rule[] = [
   { category: 'credentials', path: /^\/credentials\/[^/]+\/reveal-value$/u },
   { category: 'authentication', path: /^\/me\/github-account\/(?:authorize|disconnect)$/u },
   { category: 'authentication', path: /^\/auth(?:\/|$)/u },
+  { category: 'authentication', path: /^\/platform\/users(?:\/|$)/u },
   { category: 'authentication', path: /^\/teams\/[^/]+\/bot-model-connections\/oauth-login$/u },
   { category: 'authentication', path: /^\/bot-model-login-sessions(?:\/|$)/u },
 ]

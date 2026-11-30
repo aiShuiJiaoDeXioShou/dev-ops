@@ -19,4 +19,12 @@ test('未登录访问团队接口返回 HTTP 200 + UNAUTHENTICATED 业务错误'
   })
   assert.equal(createTeam.statusCode, 200)
   assert.equal(createTeam.json().code, 'UNAUTHENTICATED')
+
+  const resetPassword = await app.inject({
+    method: 'POST',
+    url: '/api/v1/platform/users/reset-password',
+    payload: { email: 'member@example.test', newPassword: 'NewPassword123' },
+  })
+  assert.equal(resetPassword.statusCode, 200)
+  assert.equal(resetPassword.json().code, 'UNAUTHENTICATED')
 })

@@ -12,10 +12,14 @@ export function Component() {
   const [pending, setPending] = useState(false)
   const submit = async (event: FormEvent) => {
     event.preventDefault()
+    if (pending) return
     setError('')
+    setMessage('')
+    const trimmed = email.trim()
+    if (!trimmed) return setError('请输入受邀邮箱。')
     setPending(true)
     try {
-      await requestPasswordReset(email.trim())
+      await requestPasswordReset(trimmed)
       setMessage('如果邮箱存在，重置邮件已发送。')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '发送失败，请稍后重试。')
@@ -26,13 +30,13 @@ export function Component() {
   return (
     <div className="auth-shell">
       <main className="auth-card">
-        <a className="auth-brand" href="/login" aria-label="返回登录">
+        <Link className="auth-brand" to="/login" aria-label="返回登录">
           <img src="/prototype/brand.svg" width={29} height={29} alt="" />
           DevOps
-        </a>
+        </Link>
         <h1>找回密码</h1>
         <p className="auth-sub">输入受邀邮箱，重置链接将发送到该邮箱。</p>
-        <form className="auth-form" onSubmit={submit}>
+        <form className="auth-form" onSubmit={(event) => void submit(event)} noValidate>
           <label className="field">
             邮箱
             <Input
@@ -40,6 +44,8 @@ export function Component() {
               value={email}
               onChange={(event) => setEmail(event.target.value)}
               autoComplete="email"
+              disabled={pending}
+              placeholder="name@company.com"
               className="h-11"
             />
           </label>

@@ -6,13 +6,14 @@
   },
   "headings": [
     "平台管理",
-    "储存桶"
+    "储存桶",
+    "用户密码重置"
   ],
   "tabs": [],
   "rows": 2,
   "statusTexts": [],
   "documentOverflow": false,
-  "interactiveCount": 19,
+  "interactiveCount": 20,
   "nonPointerControls": [],
   "smallTargets": []
 }

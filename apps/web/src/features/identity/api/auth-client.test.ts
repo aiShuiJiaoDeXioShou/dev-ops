@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { AuthRequestError, getSession, signInEmail } from './auth-client'
+import { AuthRequestError, getSession, resetPassword, signInEmail } from './auth-client'
 
 function stubFetch(status: number, body: unknown) {
   vi.stubGlobal(
@@ -38,6 +38,23 @@ describe('认证错误文案', () => {
     stubFetch(400, { message: '密码重置暂不可用，请联系平台管理员。' })
     await expect(signInEmail('user@example.test', 'password-123')).rejects.toMatchObject({
       message: '密码重置暂不可用，请联系平台管理员。',
+    })
+  })
+
+  it('重置密码常见英文错误码和消息翻译为可读中文', async () => {
+    stubFetch(400, { code: 'INVALID_TOKEN', message: 'Invalid token' })
+    await expect(resetPassword('expired-token', 'NewPassword123')).rejects.toMatchObject({
+      message: '重置链接无效或已过期，请重新申请。',
+    })
+
+    stubFetch(400, { code: 'PASSWORD_TOO_SHORT', message: 'Password too short' })
+    await expect(resetPassword('valid-token', 'short')).rejects.toMatchObject({
+      message: '新密码至少需要 8 个字符。',
+    })
+
+    stubFetch(403, { code: 'MISSING_OR_NULL_ORIGIN', message: 'Missing or null origin' })
+    await expect(resetPassword('valid-token', 'NewPassword123')).rejects.toMatchObject({
+      message: '当前访问地址未获授权，请使用平台配置的访问地址。',
     })
   })
 })

@@ -578,6 +578,23 @@ export function createApiClient(options: ApiClientOptions) {
         options,
       )
     },
+    /**
+     * 由平台管理员重置指定邮箱用户的登录密码并撤销其已有会话。
+     * @param body 目标用户邮箱与新密码（8–128 个字符）。
+     * @param options 请求超时或取消选项。
+     * @returns 目标用户摘要与被撤销的会话数量；无权限或用户不存在时抛出 RequestError。
+     */
+    async resetPlatformUserPassword(
+      body: ApiBody<'/api/v1/platform/users/reset-password', 'post'>,
+      options: ApiCallOptions = {},
+    ) {
+      return callTyped<ApiSuccessData<'/api/v1/platform/users/reset-password', 'post'>>(
+        '/api/v1/platform/users/reset-password',
+        'POST',
+        body,
+        options,
+      )
+    },
     /** 读取团队成员。 */
     async listTeamMembers(teamId: string, options: ApiCallOptions = {}) {
       return callTyped<ApiSuccessData<'/api/v1/teams/{teamId}/members', 'get'>>(

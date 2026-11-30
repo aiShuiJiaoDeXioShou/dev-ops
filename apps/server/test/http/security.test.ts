@@ -39,4 +39,15 @@ test('错误响应不泄漏堆栈、SQL 或凭据，并保留请求标识', asyn
   const wrongMethod = await app.inject({ method: 'DELETE', url: '/api/v1/health' })
   assert.equal(wrongMethod.statusCode, 200)
   assert.equal(wrongMethod.json().code, 'NOT_FOUND')
+
+  const invalidReset = await app.inject({
+    method: 'POST',
+    url: '/api/v1/platform/users/reset-password',
+    payload: { email: 'member@example.test', newPassword: 'short' },
+  })
+  assert.equal(invalidReset.statusCode, 200)
+  const invalidResetBody = invalidReset.json()
+  assert.equal(invalidResetBody.success, false)
+  assert.equal(invalidResetBody.code, 'VALIDATION_ERROR')
+  assert.equal(JSON.stringify(invalidResetBody).includes('short'), false, '校验失败响应不得回显提交的密码')
 })
