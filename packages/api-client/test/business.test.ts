@@ -28,8 +28,14 @@ test('业务客户端构建路径、查询、POST 与幂等键', async () => {
           updatedAt: '2026-11-10T00:00:00.000Z',
         })
       }
-      if (String(input).includes('/requirements?status=')) {
-        return success({ items: [], page: 2, pageSize: 20, total: 0 })
+      if (String(input).includes('/work-items?status=')) {
+        return success({
+          items: [],
+          counts: { all: 0, feature: 0, bug: 0, chore: 0, todo: 0, inProgress: 0, inReview: 0, done: 0, cancelled: 0 },
+          page: 2,
+          pageSize: 20,
+          total: 0,
+        })
       }
       return success({
         teams: [
@@ -61,10 +67,10 @@ test('业务客户端构建路径、查询、POST 与幂等键', async () => {
   assert.deepEqual(JSON.parse(String(calls[1]?.init.body)), { name: '项目' })
   assert.equal((calls[1]?.init.headers as Record<string, string>)['idempotency-key'], 'key-1')
 
-  await client.listRequirements('project-1', { status: 'pending', page: 2, pageSize: 20 })
+  await client.listWorkItems('project-1', { status: 'todo', page: 2, pageSize: 20 })
   assert.equal(
     calls[2]?.url,
-    'https://example.test/api/v1/projects/project-1/requirements?status=pending&page=2&pageSize=20',
+    'https://example.test/api/v1/projects/project-1/work-items?status=todo&page=2&pageSize=20',
   )
 })
 

@@ -406,7 +406,12 @@ export function createApiClient(options: ApiClientOptions) {
     async uploadAttachment(
       projectId: string,
       file: Blob,
-      metadata: { name: string; contentType: string },
+      metadata: {
+        name: string
+        contentType: string
+        stage?: 'context' | 'verification'
+        kind?: 'screenshot' | 'video' | 'design' | 'report' | 'other'
+      },
       call: ApiCallOptions = {},
     ) {
       const path = `/api/v1/projects/${segment(projectId)}/attachments`
@@ -419,6 +424,8 @@ export function createApiClient(options: ApiClientOptions) {
             'content-type': 'application/octet-stream',
             'x-file-name': encodeURIComponent(metadata.name),
             'x-file-type': metadata.contentType,
+            ...(metadata.stage ? { 'x-attachment-stage': metadata.stage } : {}),
+            ...(metadata.kind ? { 'x-attachment-kind': metadata.kind } : {}),
           },
           body: file,
         },
@@ -911,7 +918,7 @@ export function createApiClient(options: ApiClientOptions) {
         options,
       )
     },
-    /** 关联构建与需求/Bug。 */
+    /** 关联构建与事项。 */
     async linkBuildTarget(
       buildId: string,
       body: ApiBody<'/api/v1/builds/{buildId}/targets', 'post'>,
@@ -924,7 +931,7 @@ export function createApiClient(options: ApiClientOptions) {
         options,
       )
     },
-    /** 解除构建与需求/Bug 的关联。 */
+    /** 解除构建与事项的关联。 */
     async unlinkBuildTarget(
       buildId: string,
       targetId: string,
@@ -939,408 +946,193 @@ export function createApiClient(options: ApiClientOptions) {
       )
     },
 
-    /** 读取项目需求列表。 */
-    async listRequirements(
+    /** 读取项目事项列表与统计计数。 */
+    async listWorkItems(
       projectId: string,
-      query?: ApiQuery<'/api/v1/projects/{projectId}/requirements', 'get'>,
+      query?: ApiQuery<'/api/v1/projects/{projectId}/work-items', 'get'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/projects/{projectId}/requirements', 'get'>>(
-        `/api/v1/projects/${segment(projectId)}/requirements`,
+      return callTyped<ApiSuccessData<'/api/v1/projects/{projectId}/work-items', 'get'>>(
+        `/api/v1/projects/${segment(projectId)}/work-items`,
         'GET',
         undefined,
         { ...options, query },
       )
     },
-    /** 创建需求。 */
-    async createRequirement(
+    /** 创建事项记录项。 */
+    async createWorkItem(
       projectId: string,
-      body: ApiBody<'/api/v1/projects/{projectId}/requirements', 'post'>,
+      body: ApiBody<'/api/v1/projects/{projectId}/work-items', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/projects/{projectId}/requirements', 'post'>>(
-        `/api/v1/projects/${segment(projectId)}/requirements`,
+      return callTyped<ApiSuccessData<'/api/v1/projects/{projectId}/work-items', 'post'>>(
+        `/api/v1/projects/${segment(projectId)}/work-items`,
         'POST',
         body,
         options,
       )
     },
-    /** 读取需求详情。 */
-    async getRequirement(requirementId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}', 'get'>>(
-        `/api/v1/requirements/${segment(requirementId)}`,
+    /** 读取事项详情。 */
+    async getWorkItem(workItemId: string, options: ApiCallOptions = {}) {
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}', 'get'>>(
+        `/api/v1/work-items/${segment(workItemId)}`,
         'GET',
         undefined,
         options,
       )
     },
-    /** 更新需求。 */
-    async updateRequirement(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/update', 'post'>,
+    /** 更新事项基本信息、清单与附件。 */
+    async updateWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/update', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/update', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/update`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/update', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/update`,
         'POST',
         body,
         options,
       )
     },
-    /** 读取需求评论。 */
-    async listRequirementComments(
-      requirementId: string,
-      query?: ApiQuery<'/api/v1/requirements/{requirementId}/comments', 'get'>,
+    /** 开始处理事项。 */
+    async startWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/start', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/comments', 'get'>>(
-        `/api/v1/requirements/${segment(requirementId)}/comments`,
-        'GET',
-        undefined,
-        { ...options, query },
-      )
-    },
-    /** 新增需求评论。 */
-    async addRequirementComment(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/comments', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/comments', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/comments`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/start', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/start`,
         'POST',
         body,
         options,
       )
     },
-    /** 读取需求活动。 */
-    async listRequirementActivities(
-      requirementId: string,
-      query?: ApiQuery<'/api/v1/requirements/{requirementId}/activities', 'get'>,
+    /** 提交本轮改动与验收证据（真实提交、检查项与截图）。 */
+    async submitWorkItemVerification(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/submit', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/activities', 'get'>>(
-        `/api/v1/requirements/${segment(requirementId)}/activities`,
-        'GET',
-        undefined,
-        { ...options, query },
-      )
-    },
-    /** 需求开始开发。 */
-    async startRequirementDevelopment(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/start-development', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/start-development', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/start-development`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/submit', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/submit`,
         'POST',
         body,
         options,
       )
     },
-    /** 需求提测。 */
-    async submitRequirementTest(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/submit-test', 'post'>,
+    /** 验收通过或打回修改。 */
+    async reviewWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/review', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/submit-test', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/submit-test`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/review', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/review`,
         'POST',
         body,
         options,
       )
     },
-    /** 需求开始测试。 */
-    async startRequirementTest(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/start-test', 'post'>,
+    /** 重新打开事项继续处理。 */
+    async reopenWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/reopen', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/start-test', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/start-test`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/reopen', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/reopen`,
         'POST',
         body,
         options,
       )
     },
-    /** 需求撤回测试。 */
-    async withdrawRequirementTest(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/withdraw-test', 'post'>,
+    /** 取消事项。 */
+    async cancelWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/cancel', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/withdraw-test', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/withdraw-test`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/cancel', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/cancel`,
         'POST',
         body,
         options,
       )
     },
-    /** 需求退回开发。 */
-    async returnRequirementToDevelopment(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/return-to-development', 'post'>,
+    /** 恢复已取消事项。 */
+    async restoreWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/restore', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/return-to-development', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/return-to-development`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/restore', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/restore`,
         'POST',
         body,
         options,
       )
     },
-    /** 查询需求测试通过资格。 */
-    async getRequirementTestPassEligibility(requirementId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/test-pass-eligibility', 'get'>>(
-        `/api/v1/requirements/${segment(requirementId)}/test-pass-eligibility`,
-        'GET',
-        undefined,
-        options,
-      )
-    },
-    /** 需求测试通过。 */
-    async passRequirementTest(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/pass-test', 'post'>,
+    /** 关联同项目其他事项。 */
+    async linkWorkItem(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/links', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/pass-test', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/pass-test`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/links', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/links`,
         'POST',
         body,
         options,
       )
     },
-    /** 需求重新开发。 */
-    async reopenRequirementDevelopment(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/reopen-development', 'post'>,
+    /** 解除事项关联。 */
+    async unlinkWorkItem(
+      workItemId: string,
+      targetItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/links/{targetItemId}/remove', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/reopen-development', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/reopen-development`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/links/{targetItemId}/remove', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/links/${segment(targetItemId)}/remove`,
         'POST',
         body,
         options,
       )
     },
-    /** 取消需求。 */
-    async cancelRequirement(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/cancel', 'post'>,
+    /** 读取事项评论。 */
+    async listWorkItemComments(
+      workItemId: string,
+      query?: ApiQuery<'/api/v1/work-items/{workItemId}/comments', 'get'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/cancel', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/cancel`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 恢复已取消需求。 */
-    async restoreRequirement(
-      requirementId: string,
-      body: ApiBody<'/api/v1/requirements/{requirementId}/restore', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/restore', 'post'>>(
-        `/api/v1/requirements/${segment(requirementId)}/restore`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 读取需求提测历史。 */
-    async listRequirementTestSubmissions(
-      requirementId: string,
-      query?: ApiQuery<'/api/v1/requirements/{requirementId}/test-submissions', 'get'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/requirements/{requirementId}/test-submissions', 'get'>>(
-        `/api/v1/requirements/${segment(requirementId)}/test-submissions`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/comments', 'get'>>(
+        `/api/v1/work-items/${segment(workItemId)}/comments`,
         'GET',
         undefined,
         { ...options, query },
       )
     },
-
-    /** 读取项目 Bug 列表。 */
-    async listBugs(
-      projectId: string,
-      query?: ApiQuery<'/api/v1/projects/{projectId}/bugs', 'get'>,
+    /** 发表事项评论。 */
+    async addWorkItemComment(
+      workItemId: string,
+      body: ApiBody<'/api/v1/work-items/{workItemId}/comments', 'post'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/projects/{projectId}/bugs', 'get'>>(
-        `/api/v1/projects/${segment(projectId)}/bugs`,
-        'GET',
-        undefined,
-        { ...options, query },
-      )
-    },
-    /** 创建 Bug。 */
-    async createBug(
-      projectId: string,
-      body: ApiBody<'/api/v1/projects/{projectId}/bugs', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/projects/{projectId}/bugs', 'post'>>(
-        `/api/v1/projects/${segment(projectId)}/bugs`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/comments', 'post'>>(
+        `/api/v1/work-items/${segment(workItemId)}/comments`,
         'POST',
         body,
         options,
       )
     },
-    /** 读取 Bug 详情。 */
-    async getBug(bugId: string, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}', 'get'>>(
-        `/api/v1/bugs/${segment(bugId)}`,
-        'GET',
-        undefined,
-        options,
-      )
-    },
-    /** 更新 Bug。 */
-    async updateBug(bugId: string, body: ApiBody<'/api/v1/bugs/{bugId}/update', 'post'>, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/update', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/update`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** Bug 开始修复。 */
-    async startBugFix(
-      bugId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/start-fix', 'post'>,
+    /** 读取事项活动。 */
+    async listWorkItemActivities(
+      workItemId: string,
+      query?: ApiQuery<'/api/v1/work-items/{workItemId}/activities', 'get'>,
       options: ApiCallOptions = {},
     ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/start-fix', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/start-fix`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 提交 Bug 回归。 */
-    async submitBugRegression(
-      bugId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/submit-regression', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/submit-regression', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/submit-regression`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 撤回 Bug 回归。 */
-    async withdrawBugRegression(
-      bugId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/withdraw-regression', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/withdraw-regression', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/withdraw-regression`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 记录 Bug 回归结论。 */
-    async recordBugRegression(
-      bugId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/record-regression', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/record-regression', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/record-regression`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 关闭 Bug。 */
-    async closeBug(bugId: string, body: ApiBody<'/api/v1/bugs/{bugId}/close', 'post'>, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/close', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/close`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 重开 Bug。 */
-    async reopenBug(bugId: string, body: ApiBody<'/api/v1/bugs/{bugId}/reopen', 'post'>, options: ApiCallOptions = {}) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/reopen', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/reopen`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 关联 Bug 与需求。 */
-    async linkBugRequirement(
-      bugId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/requirements', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/requirements', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/requirements`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 移除 Bug 与需求关联。 */
-    async unlinkBugRequirement(
-      bugId: string,
-      requirementId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/requirements/{requirementId}/remove', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/requirements/{requirementId}/remove', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/requirements/${segment(requirementId)}/remove`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 读取 Bug 评论。 */
-    async listBugComments(
-      bugId: string,
-      query?: ApiQuery<'/api/v1/bugs/{bugId}/comments', 'get'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/comments', 'get'>>(
-        `/api/v1/bugs/${segment(bugId)}/comments`,
-        'GET',
-        undefined,
-        { ...options, query },
-      )
-    },
-    /** 新增 Bug 评论。 */
-    async addBugComment(
-      bugId: string,
-      body: ApiBody<'/api/v1/bugs/{bugId}/comments', 'post'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/comments', 'post'>>(
-        `/api/v1/bugs/${segment(bugId)}/comments`,
-        'POST',
-        body,
-        options,
-      )
-    },
-    /** 读取 Bug 活动。 */
-    async listBugActivities(
-      bugId: string,
-      query?: ApiQuery<'/api/v1/bugs/{bugId}/activities', 'get'>,
-      options: ApiCallOptions = {},
-    ) {
-      return callTyped<ApiSuccessData<'/api/v1/bugs/{bugId}/activities', 'get'>>(
-        `/api/v1/bugs/${segment(bugId)}/activities`,
+      return callTyped<ApiSuccessData<'/api/v1/work-items/{workItemId}/activities', 'get'>>(
+        `/api/v1/work-items/${segment(workItemId)}/activities`,
         'GET',
         undefined,
         { ...options, query },
