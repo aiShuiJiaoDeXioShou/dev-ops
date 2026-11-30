@@ -47,7 +47,7 @@ test('[desktop] [mobile] 会话列表首次加载失败时在主区重试，成�
   await installApiMocks(page)
   let unavailable = true
   await page.route(
-    (url) => url.pathname === `${teamPath}/bot-conversations`,
+    (url) => url.pathname === `${teamPath}/bot-chats`,
     (route) =>
       unavailable
         ? route.fulfill({ status: 500, headers: { 'X-Request-Id': 'req-collaboration-500' }, json: {} })
@@ -57,7 +57,7 @@ test('[desktop] [mobile] 会话列表首次加载失败时在主区重试，成�
               code: 'OK',
               message: 'OK',
               requestId: 'req-recovered',
-              data: { items: [], nextCursor: null },
+              data: { items: [], totalPendingApprovals: 0 },
             },
           }),
   )

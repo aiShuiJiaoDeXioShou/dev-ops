@@ -699,7 +699,7 @@ export function createRequirementsService(deps: RequirementsServiceDeps) {
       })
       return { updated, submission, activityId: activity.id }
     })
-    void emitBotPlatformEvent(db, {
+    await emitBotPlatformEvent(db, {
       teamId: project.teamId,
       projectId: project.id,
       eventType: 'requirement.submitted_for_test',

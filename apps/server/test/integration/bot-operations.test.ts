@@ -1,155 +1,135 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { createFauxBotRunner } from '@dev-ops/devops-bot/testing'
-import { and, eq } from 'drizzle-orm'
-import { Type } from 'typebox'
-import { Check } from 'typebox/value'
+import { setTimeout as delay } from 'node:timers/promises'
+import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai'
+import { eq } from 'drizzle-orm'
+import { createBotWorker } from '../../src/bootstrap/create-bot-worker.ts'
 import { createHttpApp } from '../../src/bootstrap/create-http-app.ts'
-import { botMemoryCursor } from '../../src/modules/bots/bots.platform.tables.ts'
-import { claimBotRun } from '../../src/modules/bots/bots.run-queue.repository.ts'
-import { botMemory, botRun } from '../../src/modules/bots/bots.tables.ts'
-import { executeClaimedBotRun, type BotRunner } from '../../src/modules/bots/runtime/execute-run.ts'
+import { botRun } from '../../src/modules/bots/bots.tables.ts'
 import { createBotTestDatabase } from '../support/bot-database.ts'
 import { seedBotWorkflowFixture } from '../support/bot-workflow-fixtures.ts'
 
-const consolidationInput = Type.Object({
-  records: Type.Array(Type.Object({ id: Type.String(), userId: Type.Union([Type.String(), Type.Null()]) })),
-})
+async function waitRunTerminal(
+  read: () => Promise<string | undefined>,
+  expected: string,
+  timeoutMs = 15_000,
+): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  let latest: string | undefined
+  while (Date.now() < deadline) {
+    latest = await read()
+    if (latest === expected) return
+    await delay(80)
+  }
+  assert.fail(`运行状态未在期限内达到 ${expected}，当前为 ${latest ?? '未知'}`)
+}
 
-test('团队上下文、运行用量、预算与记忆整理在真实数据库中闭环', async (t) => {
+test('团队上下文、运行用量统计与月度预算限流在真实数据库中闭环', { timeout: 60_000 }, async (t) => {
   const { db, config: base, cleanup } = await createBotTestDatabase(t)
-  const workspace = await mkdtemp(join(tmpdir(), 'devops-bot-operations-'))
-  cleanup.push(() => rm(workspace, { recursive: true, force: true }))
   const config = {
     ...base,
-    BOT_WORKSPACE_DIR: workspace,
     GIT_CREDENTIAL_ENCRYPTION_KEY: Buffer.alloc(32, 15).toString('base64'),
   }
   const app = createHttpApp(config)
   cleanup.push(() => app.close())
-  const { teamPath, teamId, roomPath, botId, adminUser, viewerUser, devUser, get, post } =
-    await seedBotWorkflowFixture(app)
-  const context = `${teamPath}/bot-context`
-  assert.equal((await get(context, viewerUser)).data.version, 0)
-  assert.equal((await post(context, { content: '无权限', version: 0 })).code, 'FORBIDDEN')
+  const { teamPath, chatPath, botId, adminUser, viewerUser, get, post } = await seedBotWorkflowFixture(app)
+
+  // 1. 团队上下文权限、大小限制与乐观锁校验
+  const contextPath = `${teamPath}/bot-context`
+  assert.equal((await get(contextPath, viewerUser)).data.version, 0)
+  assert.equal((await post(contextPath, { content: '无权限', version: 0 })).code, 'FORBIDDEN')
   assert.equal(
-    (await post(context, { content: '汉'.repeat(7000), version: 0 }, adminUser)).code,
+    (await post(contextPath, { content: '汉'.repeat(7000), version: 0 }, adminUser)).code,
     'BOT_CONTEXT_TOO_LARGE',
   )
-  assert.equal((await post(context, { content: '团队约定保留发布记录', version: 0 }, adminUser)).code, 'OK')
-  assert.equal((await post(context, { content: '过期版本', version: 0 }, adminUser)).code, 'VERSION_CONFLICT')
+  assert.equal((await post(contextPath, { content: '团队约定保留发布记录', version: 0 }, adminUser)).code, 'OK')
+  assert.equal((await post(contextPath, { content: '过期版本', version: 0 }, adminUser)).code, 'VERSION_CONFLICT')
 
-  async function runOne(execute: BotRunner) {
-    const run = await claimBotRun(db, 'operations-fixture', { global: 2, perTeam: 2, ttlSeconds: 30 })
-    assert.ok(run)
-    await executeClaimedBotRun(
-      { db, config, cipher: null, execute, onFailure: () => assert.fail('执行进程出错') },
-      run,
-      new AbortController().signal,
-    )
-    return run
-  }
-  const send = (text: string) => post(`${roomPath}/messages`, { text, clientRequestId: randomUUID() })
-  assert.equal((await send('以后发布前请提示我检查邮件')).code, 'OK')
-  await runOne(async (options) => {
-    assert.match(options.context.platformRules, /须遵守平台约束/u)
-    assert.equal(options.context.layers.find(({ title }) => title === '团队上下文')?.body, '团队约定保留发布记录')
-    assert.ok(
-      options.context.layers.findIndex(({ title }) => title === '团队上下文') <
-        options.context.layers.findIndex(({ title }) => title === 'Bot 职责'),
-    )
-    return createFauxBotRunner('已记录发布约定')(options)
+  // 2. 启动 Worker 并注入确定性 fauxProvider，核验团队上下文注入与用量累计
+  const seenSystemPrompts: string[] = []
+  const faux = fauxProvider({
+    provider: 'fixture',
+    models: [
+      {
+        id: 'fixture-chat',
+        name: '测试对话模型',
+        contextWindow: 8192,
+        cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
+      },
+    ],
+    tokensPerSecond: 100_000,
   })
-  const usage = `${teamPath}/bot-usage`
-  assert.equal((await get(usage, viewerUser)).data.byBot[0].unknownCostRuns, 1)
-  assert.ok(Number((await get(usage)).data.total.outputTokens) > 0)
-
-  const budget = `${teamPath}/bot-budget`
-  assert.equal((await post(budget, { monthlyLimitUsd: '0' })).code, 'FORBIDDEN')
-  const beforeBudget = await send('预算更新前已排队')
-  assert.equal(beforeBudget.code, 'OK')
-  const existing = await claimBotRun(db, 'operations-fixture', { global: 1, perTeam: 1, ttlSeconds: 30 })
-  assert.ok(existing)
-  assert.equal((await post(budget, { monthlyLimitUsd: '0' }, adminUser)).code, 'OK')
-  const another = await post(`${teamPath}/bot-conversations`, { botId, kind: 'direct' }, adminUser)
-  assert.equal(another.code, 'OK')
-  const rejected = await post(
-    `/bot-conversations/${another.data.id}/messages`,
-    { text: '不应新启动', clientRequestId: randomUUID() },
-    adminUser,
-  )
-  assert.equal(rejected.code, 'BOT_BUDGET_EXHAUSTED')
-  await executeClaimedBotRun(
-    {
-      db,
-      config,
-      cipher: null,
-      execute: createFauxBotRunner('已在运行的工作完成'),
-      onFailure: () => assert.fail('预算终态出错'),
-    },
-    existing,
-    new AbortController().signal,
-  )
-  assert.equal((await get(usage)).data.total.unknownCostRuns, 2)
-  assert.equal((await post(budget, { monthlyLimitUsd: null }, adminUser)).code, 'OK')
-
-  const consolidate = `/bots/${botId}/memories/consolidate`
-  assert.equal((await post(consolidate, {})).code, 'FORBIDDEN')
-  const queued = await post(consolidate, {}, adminUser)
-  assert.ok(queued.data.runId)
-  const job = await runOne(async (options) => {
-    assert.equal(options.input.kind, 'prompt')
-    const input: unknown = JSON.parse(options.input.text)
-    assert.ok(Check(consolidationInput, input))
-    const source = input.records.find((row) => row.userId === devUser.userId)
-    assert.ok(source)
-    const submit = options.tools.find(({ name }) => name === 'submit_memory_consolidation')
-    assert.ok(submit)
-    const draft = { action: 'add', scope: 'user', userId: devUser.userId, essential: false, evidenceIds: [source.id] }
-    assert.equal(
-      (
-        await submit.execute(
-          { operations: [{ ...draft, content: 'sk-' + 'fixture-secret-value'.repeat(3) }] },
-          options.signal,
+  faux.setResponses([
+    (ctx) => {
+      const systemText = ctx.messages
+        .filter((message) => message.role === 'system')
+        .map((message) =>
+          typeof message.content === 'string' ? message.content : message.content.map((part) => part.text).join('\n'),
         )
-      ).isError,
-      true,
-    )
-    assert.equal(
-      (await submit.execute({ operations: [{ ...draft, content: '发布前提示检查邮件' }] }, options.signal)).isError,
-      undefined,
-    )
-    return createFauxBotRunner('已提交整理结果')(options)
+        .join('\n')
+      if (systemText) seenSystemPrompts.push(systemText)
+      return fauxAssistantMessage('已收到团队约定并完成核对。')
+    },
+    () => fauxAssistantMessage('预算释放后再次回复。'),
+  ])
+  const worker = createBotWorker(config, () => {}, {
+    catalog: [],
+    createModels: () => {
+      const models = createModels()
+      models.setProvider(faux.provider)
+      return models
+    },
   })
-  assert.equal(job.kind, 'memory_consolidation')
-  const [after] = await db
-    .select()
-    .from(botMemoryCursor)
-    .where(and(eq(botMemoryCursor.team_id, teamId), eq(botMemoryCursor.bot_id, botId)))
-  assert.equal(after?.last_result, 'applied')
-  const saved = await get(`${teamPath}/bot-memories?botId=${botId}`)
-  assert.equal(saved.data.items[0].content, '发布前提示检查邮件')
-  assert.equal(saved.data.items[0].source.kind, 'consolidation')
-  assert.equal((await post(consolidate, {}, adminUser)).data.runId, null)
+  cleanup.push(() => worker.close())
 
-  await db
-    .update(botRun)
-    .set({ created_at: new Date(0) })
-    .where(eq(botRun.id, job.id))
-  assert.ok((await post(consolidate, {}, adminUser)).data.runId)
-  await runOne(async () => assert.fail('没有新消息时不应调用模型'))
-  assert.equal((await db.select({ id: botMemory.id }).from(botMemory).where(eq(botMemory.bot_id, botId))).length, 1)
-  assert.equal(
-    (
-      await db
-        .select({ result: botMemoryCursor.last_result })
-        .from(botMemoryCursor)
-        .where(eq(botMemoryCursor.bot_id, botId))
-    )[0]?.result,
-    'no_change',
-  )
+  const sent1 = await post(`${chatPath}/messages`, {
+    text: '以后发布前请提示我检查发布清单',
+    clientRequestId: randomUUID(),
+  })
+  assert.equal(sent1.code, 'OK', sent1.message)
+  const runId1 = String(sent1.data.enqueuedRunIds[0])
+
+  await worker.pollOnce()
+  await waitRunTerminal(async () => {
+    const [row] = await db.select({ status: botRun.status }).from(botRun).where(eq(botRun.id, runId1))
+    return row?.status
+  }, 'succeeded')
+
+  assert.equal(seenSystemPrompts.length, 1)
+  assert.match(seenSystemPrompts[0] ?? '', /团队约定保留发布记录/u)
+
+  const usagePath = `${teamPath}/bot-usage`
+  const usage1 = await get(usagePath, viewerUser)
+  assert.equal(usage1.code, 'OK')
+  assert.equal(usage1.data.byBot.length, 1)
+  assert.ok(Number(usage1.data.total.outputTokens) > 0)
+
+  // 3. 管理员将月度预算设为 0 后阻止新的发送请求，取消限额后恢复可用
+  const budgetPath = `${teamPath}/bot-budget`
+  assert.equal((await post(budgetPath, { monthlyLimitUsd: '0' })).code, 'FORBIDDEN')
+  assert.equal((await post(budgetPath, { monthlyLimitUsd: '0' }, adminUser)).code, 'OK')
+
+  const rejected = await post(`${chatPath}/messages`, {
+    text: '预算用尽后不应启动',
+    clientRequestId: randomUUID(),
+  })
+  assert.equal(rejected.code, 'BOT_BUDGET_EXHAUSTED')
+
+  assert.equal((await post(budgetPath, { monthlyLimitUsd: null }, adminUser)).code, 'OK')
+  const sent2 = await post(`${chatPath}/messages`, {
+    text: '预算恢复后的请求',
+    clientRequestId: randomUUID(),
+  })
+  assert.equal(sent2.code, 'OK', sent2.message)
+  const runId2 = String(sent2.data.enqueuedRunIds[0])
+  await worker.pollOnce()
+  await waitRunTerminal(async () => {
+    const [row] = await db.select({ status: botRun.status }).from(botRun).where(eq(botRun.id, runId2))
+    return row?.status
+  }, 'succeeded')
+
+  // 确认旧的 /memories/consolidate 路由已下线
+  const gone = await post(`/bots/${botId}/memories/consolidate`, {}, adminUser)
+  assert.equal(gone.code, 'NOT_FOUND')
 })

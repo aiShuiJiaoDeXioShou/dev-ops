@@ -80,6 +80,8 @@ export async function enqueueBotRun(tx: BotRunTransaction, input: EnqueueBotRunI
       run_mode: input.runMode ?? 'chat',
       status: 'queued',
       config_snapshot: input.configSnapshot ?? {},
+      created_at: sql`clock_timestamp()`,
+      updated_at: sql`clock_timestamp()`,
     })
     .returning()
   if (!inserted) throw new Error('未能创建 Bot 运行记录')

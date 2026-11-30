@@ -41,6 +41,8 @@ export function ChatMessages({
   const follow = useRef(true)
   const historyOffset = useRef<number | null>(null)
   const last = rows.at(-1)
+  const lastId = last?.id
+  const lastUpdatedSeq = last?.updatedSeq
   const isEmpty = rows.length === 0 && !hasEarlier
 
   useLayoutEffect(() => {
@@ -51,10 +53,10 @@ export function ChatMessages({
       historyOffset.current = null
       return
     }
-    if (follow.current && last) {
+    if (follow.current && lastId !== undefined) {
       box.scrollTop = box.scrollHeight
     }
-  }, [rows.length, last?.id, last?.updatedSeq, loadingEarlier])
+  }, [rows.length, lastId, lastUpdatedSeq, loadingEarlier])
 
   useLayoutEffect(() => {
     const box = scrollBox.current

@@ -127,24 +127,35 @@ test('从 V0.4a 迁移升级：保留流水线、版本历史和模型凭据并�
   const verify = new Client({ connectionString: migration.href })
   await verify.connect()
   try {
-    const retiredRuns = await verify.query<{
-      id: string
-      status: string
-      stop_requested: boolean
-      finished_at: Date | null
-    }>('SELECT id, status, stop_requested, finished_at FROM app.bot_run WHERE id = ANY($1::uuid[])', [taskRunIds])
-    const queuedTask = retiredRuns.rows.find(({ id }) => id === taskRunIds[0])
-    const runningTask = retiredRuns.rows.find(({ id }) => id === taskRunIds[1])
-    const conversationRun = retiredRuns.rows.find(({ id }) => id === taskRunIds[2])
-    assert.equal(queuedTask?.status, 'stopped')
-    assert.ok(queuedTask?.finished_at)
-    assert.equal(runningTask?.status, 'running')
-    assert.equal(runningTask?.stop_requested, true)
-    assert.equal(conversationRun?.status, 'queued')
-    const preserved = await verify.query<{ id: string }>('SELECT id FROM app.bot_task WHERE id = $1', [
-      historicalTaskId,
-    ])
-    assert.equal(preserved.rows.length, 1)
+    // 0044 迁移已彻底移除旧 Bot 会话/任务/Relay/WorkTag 冗余表，并建立云端 GrokBot 新表结构。
+    for (const legacyTable of [
+      'bot_task',
+      'bot_conversation',
+      'bot_message',
+      'bot_event',
+      'bot_relay',
+      'bot_run_token',
+      'bot_memory_cursor',
+      'work_tag',
+    ]) {
+      const result = await verify.query<{ table: string | null }>('SELECT to_regclass($1) AS table', [
+        `app.${legacyTable}`,
+      ])
+      assert.equal(result.rows[0]?.table, null, `0044 应移除旧表 ${legacyTable}`)
+    }
+    for (const currentTable of [
+      'bot_chat',
+      'bot_chat_member',
+      'bot_chat_row',
+      'bot_approval',
+      'bot_tool_policy',
+      'bot_routine',
+    ]) {
+      const result = await verify.query<{ table: string | null }>('SELECT to_regclass($1) AS table', [
+        `app.${currentTable}`,
+      ])
+      assert.ok(result.rows[0]?.table, `0044 应创建新表 ${currentTable}`)
+    }
     const run = await verify.query<{ run_kind: string; secret_environment: string }>(
       'SELECT run_kind, secret_environment FROM app.pipeline_run WHERE idempotency_key = $1',
       ['upgrade-1'],

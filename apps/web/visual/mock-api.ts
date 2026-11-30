@@ -83,11 +83,18 @@ export async function installApiMocks(page: Page): Promise<void> {
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url())
     const { pathname: path } = url
-    if (/\/bot-conversations\/[^/]+\/events$/.test(path))
-      return route.fulfill({ json: envelope({ cursor: '0', items: [], activeRuns: [], resetRequired: false }) })
-    if (/\/bot-conversations\/[^/]+\/queued-inputs$/.test(path)) return route.fulfill({ json: envelope({ items: [] }) })
-    if (/\/bot-conversations\/[^/]+\/usage$/.test(path))
-      return route.fulfill({ json: envelope({ inputTokens: 120, outputTokens: 40, costUsd: 0.002, contexts: [] }) })
+    if (/\/teams\/[^/]+\/bot-stream$/.test(path)) {
+      return route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'event: ready\ndata: {}\n\n' })
+    }
+    if (/\/teams\/[^/]+\/bot-chats$/.test(path)) {
+      return route.fulfill({ json: envelope({ items: [], totalPendingApprovals: 0 }) })
+    }
+    if (/\/bot-chats\/[^/]+\/rows$/.test(path)) {
+      return route.fulfill({ json: envelope({ items: [], hasMore: false, latestUpdatedSeq: 0 }) })
+    }
+    if (/\/teams\/[^/]+\/bot-(approvals|routines)$/.test(path) || /\/bots\/[^/]+\/tool-policies$/.test(path)) {
+      return route.fulfill({ json: envelope({ items: [] }) })
+    }
     if (path === '/api/v1/attachments/policy') return route.fulfill({ json: envelope(attachmentPolicy) })
     if (path === `/api/v1/projects/${VISUAL_IDS.projectId}/artifacts`) {
       return route.fulfill({ json: artifactPage })

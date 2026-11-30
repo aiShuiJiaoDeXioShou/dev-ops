@@ -81,6 +81,8 @@ export function createHttpApp(
     githubUserFetcher?: typeof fetch
     /** 流水线 Git 凭据签发提供者；集成测试可注入替身，避免依赖本机 Git 登录态。 */
     pipelineCredentials?: PipelineCredentialProvider
+    /** 测试可注入的 Bot 委托上下文隔离检验器。 */
+    botDelegation?: BotDelegation
   } = {},
 ) {
   const app = Fastify({
@@ -110,7 +112,7 @@ export function createHttpApp(
   app.decorate('db', services.database.db)
   app.decorate('auth', services.auth)
   app.decorate('tokenService', services.tokens)
-  app.decorate('botDelegation', null)
+  app.decorate('botDelegation', options.botDelegation ?? null)
   app.addHook('onClose', async () => {
     await streamHub.close()
     await services.close()

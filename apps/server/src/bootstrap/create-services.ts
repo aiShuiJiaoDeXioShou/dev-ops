@@ -199,7 +199,7 @@ export function createServices(
         .from(pipelineRun)
         .where(eq(pipelineRun.id, runId))
       if (run && (run.status === 'failed' || run.status === 'succeeded')) {
-        void emitBotPlatformEvent(database.db, {
+        await emitBotPlatformEvent(database.db, {
           teamId: run.teamId,
           projectId: run.projectId,
           eventType: run.status === 'failed' ? 'pipeline.run.failed' : 'pipeline.run.succeeded',

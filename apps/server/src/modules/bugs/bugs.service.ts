@@ -271,7 +271,7 @@ export function createBugsService(deps: BugsServiceDeps) {
       })
       return created
     })
-    void emitBotPlatformEvent(db, {
+    await emitBotPlatformEvent(db, {
       teamId: project.teamId,
       projectId,
       eventType: 'bug.created',

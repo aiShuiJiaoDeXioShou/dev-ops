@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createIdempotencyKey } from '@dev-ops/api-client'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Clock, RotateCcw, ShieldAlert } from 'lucide-react'
@@ -87,12 +87,12 @@ export function ConversationRoom({
     },
   })
 
-  const closePanel = () => {
+  const closePanel = useCallback(() => {
     const previous = panel
     setPanel(null)
     if (previous === 'settings') settingsOpener.current?.focus()
     if (previous === 'routines') routinesOpener.current?.focus()
-  }
+  }, [panel])
 
   useEffect(() => {
     if (!panel) return
@@ -107,7 +107,7 @@ export function ConversationRoom({
     }
     document.addEventListener('keydown', closeOnEscape)
     return () => document.removeEventListener('keydown', closeOnEscape)
-  }, [panel])
+  }, [panel, closePanel])
 
   if (detail.isPending) return <ConversationRoomSkeleton listToggle={listToggle} readOnly={readOnly} />
   if (detail.isError)

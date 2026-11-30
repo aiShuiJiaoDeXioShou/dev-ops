@@ -6,6 +6,7 @@ import { ApiError } from '../../platform/http/errors.ts'
 import { bindAttachments, type AttachmentBindingPolicy } from '../attachments/attachments.binding.ts'
 import { requireTeamMember, type SessionUser } from '../identity/identity.session.ts'
 import { authUser, teamMember } from '../identity/identity.tables.ts'
+import { isBotBudgetExhausted } from './bots.budget-read.ts'
 import { lockWritableBotChat, requireBotChat } from './bots.chat.access.ts'
 import { appendChatRow, chatRowPreview, hydrateChatRowViews } from './bots.chat.rows.ts'
 import type {
@@ -832,7 +833,10 @@ export function createBotChatsService(db: Database, attachmentPolicy: Attachment
           }
         }
 
-        // 提前校验所有待触发 Bot 可运行（允许执行进程暂离线时排队）
+        // 提前校验所有待触发 Bot 可运行（允许执行进程暂离线时排队）及团队月度预算
+        if (targetBotIds.length > 0 && (await isBotBudgetExhausted(tx, chat.team_id))) {
+          throw new ApiError(ERROR_CODES.BOT_BUDGET_EXHAUSTED, '当前团队本月 Bot 费用预算已用尽，请联系管理员调整预算')
+        }
         for (const botId of targetBotIds) {
           await requireRunnableBot(tx, chat.team_id, botId, { allowOffline: true })
         }
