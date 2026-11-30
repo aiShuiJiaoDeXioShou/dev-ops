@@ -6,8 +6,7 @@ import { createTokenService } from '../modules/identity/identity.tokens.ts'
 import { createProjectLifecycleService } from '../modules/projects/projects.lifecycle.service.ts'
 import { createProjectsService } from '../modules/projects/projects.service.ts'
 import { createKnowledgeService } from '../modules/knowledge/knowledge.service.ts'
-import { createRequirementsService } from '../modules/requirements/requirements.service.ts'
-import { createBugsService } from '../modules/bugs/bugs.service.ts'
+import { createWorkItemsService } from '../modules/work-items/work-items.service.ts'
 import { createCodeService } from '../modules/code/code.service.ts'
 import type { GitAdapter } from '../adapters/git/git.types.ts'
 import {
@@ -128,7 +127,7 @@ export function createServices(
     authorizeGitHubRepository: githubAccount.authorizeRepository,
   })
   const projectDashboard = createProjectDashboardService({ db: database.db })
-  // 附件数量与保留期策略先于业务服务装配，供需求与缺陷在各自事务内绑定/解绑。
+  // 附件数量与保留期策略先于业务服务装配，供事项服务在事务内绑定/解绑。
   const attachmentPolicy = {
     maxFileBytes: config.ATTACHMENT_MAX_BYTES,
     maxFilesPerSubmit: config.ATTACHMENT_MAX_PER_SUBMIT,
@@ -136,14 +135,8 @@ export function createServices(
     tempRetentionHours: config.ATTACHMENT_TEMP_TTL_HOURS,
   }
   const attachmentBinding = createAttachmentBinding({ policy: attachmentPolicy })
-  const bugs = createBugsService({
+  const workItems = createWorkItemsService({
     db: database.db,
-    codeReferences: code.listReferencesForTarget,
-    attachmentBinding,
-  })
-  const requirements = createRequirementsService({
-    db: database.db,
-    bugs: bugs.listLinkedBugs,
     codeReferences: code.listReferencesForTarget,
     attachmentBinding,
   })
@@ -215,21 +208,7 @@ export function createServices(
   const remoteWrite = createRemoteWriteService({ db: database.db, code })
   const projects = createProjectsService({
     db: database.db,
-    counts: async (projectIds) => {
-      const [openRequirements, openBugs] = await Promise.all([
-        requirements.countOpenRequirements(projectIds),
-        bugs.countOpenBugs(projectIds),
-      ])
-      return new Map(
-        projectIds.map((id) => [
-          id,
-          {
-            openRequirements: openRequirements.get(id) ?? 0,
-            openBugs: openBugs.get(id) ?? 0,
-          },
-        ]),
-      )
-    },
+    counts: workItems.countOpenByProjects,
   })
 
   const knowledge = createKnowledgeService({ db: database.db })
@@ -240,8 +219,7 @@ export function createServices(
     identity,
     tokens,
     knowledge,
-    requirements,
-    bugs,
+    workItems,
     configuration,
     integrations,
     githubAccount,

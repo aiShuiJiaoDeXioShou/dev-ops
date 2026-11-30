@@ -9,7 +9,7 @@ import { idempotencyRecord } from '../../src/platform/database/idempotency.table
 import { migrateDatabase } from '../../src/platform/database/migrate.ts'
 import { team, teamMember } from '../../src/modules/identity/identity.tables.ts'
 import { project } from '../../src/modules/projects/projects.tables.ts'
-import { requirement, requirementTestSubmission } from '../../src/modules/requirements/requirements.tables.ts'
+import { workItem, workItemVerification } from '../../src/modules/work-items/work-items.tables.ts'
 import { createAuthenticatedUser } from '../support/auth.ts'
 import { FakeMailer } from '../support/fake-mailer.ts'
 
@@ -146,38 +146,36 @@ test('并发项目更新、最后管理员竞态与重复幂等键', { timeout: 
   `)
   assert.equal(activeAdmins.rows[0]?.count, 1)
 
-  // 重复幂等键并发提测：只能创建一条提测记录。
-  const requirementId = randomUUID()
-  await app.db.insert(requirement).values({
-    id: requirementId,
+  // 重复幂等键并发提交验收：只能创建一条验证记录。
+  const workItemId = randomUUID()
+  await app.db.insert(workItem).values({
+    id: workItemId,
     team_id: teamId,
     project_id: projectId,
     number: 1,
-    title: '并发提测',
-    content_mode: 'markdown',
-    content_markdown: '正文',
-    dev_owner_user_id: devUser.userId,
-    test_owner_user_id: tester.userId,
+    type: 'feature',
+    title: '并发提交验收',
+    description_markdown: '正文',
+    assignee_user_id: devUser.userId,
     created_by_user_id: adminA.userId,
   })
   const started = await app.inject({
     method: 'POST',
-    url: `/api/v1/requirements/${requirementId}/start-development`,
+    url: `/api/v1/work-items/${workItemId}/start`,
     payload: { version: 1 },
     headers: { cookie: devUser.cookie },
   })
   assert.equal(started.json().success, true, started.body)
   const submitPayload = {
     version: 2,
-    testOwnerUserId: tester.userId,
-    scopeNote: '范围',
-    selfTestResult: 'passed',
+    summary: '完成改动与自测',
+    checks: [{ name: 'pnpm check', status: 'passed' }],
   }
   const idempotencyKey = 'concurrent-submit'
   const submit = (version = submitPayload.version, key = idempotencyKey) =>
     app.inject({
       method: 'POST',
-      url: `/api/v1/requirements/${requirementId}/submit-test`,
+      url: `/api/v1/work-items/${workItemId}/submit`,
       payload: { ...submitPayload, version },
       headers: { cookie: devUser.cookie, 'idempotency-key': key },
     })
@@ -192,16 +190,16 @@ test('并发项目更新、最后管理员竞态与重复幂等键', { timeout: 
   const submitBodies = [submitA.json(), submitB.json()]
   assert.equal(submitBodies.filter((body) => body.success === true).length, 1)
   assert.equal(submitBodies.filter((body) => body.code === 'IDEMPOTENCY_CONFLICT').length, 1)
-  const submissions = await app.db
-    .select({ id: requirementTestSubmission.id })
-    .from(requirementTestSubmission)
-    .where(sql`${requirementTestSubmission.requirement_id} = ${requirementId}`)
-  assert.equal(submissions.length, 1)
+  const verifications = await app.db
+    .select({ id: workItemVerification.id })
+    .from(workItemVerification)
+    .where(sql`${workItemVerification.work_item_id} = ${workItemId}`)
+  assert.equal(verifications.length, 1)
   const records = await app.db
     .select({ scope: idempotencyRecord.scope, responseEntityId: idempotencyRecord.response_entity_id })
     .from(idempotencyRecord)
     .where(
       and(eq(idempotencyRecord.actor_user_id, devUser.userId), eq(idempotencyRecord.idempotency_key, idempotencyKey)),
     )
-  assert.deepEqual(records, [{ scope: 'requirement.submit-test', responseEntityId: submissions[0]?.id }])
+  assert.deepEqual(records, [{ scope: 'work-item.submit', responseEntityId: verifications[0]?.id }])
 })

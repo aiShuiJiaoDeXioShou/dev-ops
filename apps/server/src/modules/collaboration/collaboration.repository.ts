@@ -7,7 +7,7 @@ import { activity, comment } from './collaboration.tables.ts'
 type TransactionDatabase = Parameters<Parameters<Database['transaction']>[0]>[0]
 export type DatabaseExecutor = Pick<Database, 'insert' | 'select'> | TransactionDatabase
 
-export type CommentEntityType = 'project' | 'requirement' | 'bug'
+export type CommentEntityType = 'project' | 'work_item'
 export type ActivityEntityType =
   | CommentEntityType
   | 'code_reference'

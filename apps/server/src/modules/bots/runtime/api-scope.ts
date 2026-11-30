@@ -2,7 +2,6 @@ import { sql } from 'drizzle-orm'
 import type { PgColumn, PgTable } from 'drizzle-orm/pg-core'
 import type { Database } from '../../../platform/database/client.ts'
 import { attachment } from '../../attachments/attachments.tables.ts'
-import { bug } from '../../bugs/bugs.tables.ts'
 import { codeReference } from '../../code/code.tables.ts'
 import { botConversation, workTag } from '../../collaboration/bot-conversations.tables.ts'
 import { buildRecord, externalReview } from '../../delivery/delivery.tables.ts'
@@ -10,9 +9,9 @@ import { gitConnection } from '../../integrations/integrations.tables.ts'
 import { skill } from '../../knowledge/knowledge.tables.ts'
 import { pipelineArtifact, pipelineNode, pipelineRun } from '../../pipeline/pipeline.tables.ts'
 import { project } from '../../projects/projects.tables.ts'
-import { requirement } from '../../requirements/requirements.tables.ts'
 import { botTask } from '../../tasks/bot-tasks.tables.ts'
 import { codeChange } from '../../tools/tools.tables.ts'
+import { workItem } from '../../work-items/work-items.tables.ts'
 import { bot, botMemory, botRun } from '../bots.tables.ts'
 
 const TEAM_OWNED_RESOURCES: Readonly<Record<string, PgTable & { id: PgColumn; team_id: PgColumn }>> = {
@@ -22,7 +21,6 @@ const TEAM_OWNED_RESOURCES: Readonly<Record<string, PgTable & { id: PgColumn; te
   'bot-memories': botMemory,
   'bot-runs': botRun,
   'bot-tasks': botTask,
-  bugs: bug,
   builds: buildRecord,
   'code-references': codeReference,
   'git-connections': gitConnection,
@@ -30,10 +28,10 @@ const TEAM_OWNED_RESOURCES: Readonly<Record<string, PgTable & { id: PgColumn; te
   'pipeline-nodes': pipelineNode,
   'pipeline-runs': pipelineRun,
   projects: project,
-  requirements: requirement,
   reviews: externalReview,
   skills: skill,
   'tools/code-changes': codeChange,
+  'work-items': workItem,
   'work-tags': workTag,
 }
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu

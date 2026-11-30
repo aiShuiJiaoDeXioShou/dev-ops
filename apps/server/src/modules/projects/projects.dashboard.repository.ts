@@ -1,8 +1,7 @@
 import { and, count, eq, gte, inArray, lt, lte, or, sql } from 'drizzle-orm'
 import type { Database } from '../../platform/database/client.ts'
 import { activity } from '../collaboration/collaboration.tables.ts'
-import { requirement } from '../requirements/requirements.tables.ts'
-import { bug } from '../bugs/bugs.tables.ts'
+import { workItem } from '../work-items/work-items.tables.ts'
 import { gitRepository, projectRepository } from '../code/code.tables.ts'
 import { secret } from '../configuration/configuration.tables.ts'
 import { gitConnection } from '../integrations/integrations.tables.ts'
@@ -155,35 +154,29 @@ export async function readDashboardRepositoryActivity(
  */
 export async function findProjectItemCounts(db: Database, projectIds: string[]) {
   if (projectIds.length === 0) return new Map<string, ProjectItemCounts>()
-  const [requirementRows, bugRows] = await Promise.all([
-    db
-      .select({ projectId: requirement.project_id, status: requirement.status, value: count() })
-      .from(requirement)
-      .where(inArray(requirement.project_id, projectIds))
-      .groupBy(requirement.project_id, requirement.status),
-    db
-      .select({ projectId: bug.project_id, status: bug.status, value: count() })
-      .from(bug)
-      .where(inArray(bug.project_id, projectIds))
-      .groupBy(bug.project_id, bug.status),
-  ])
+  const rows = await db
+    .select({
+      projectId: workItem.project_id,
+      type: workItem.type,
+      status: workItem.status,
+      value: count(),
+    })
+    .from(workItem)
+    .where(inArray(workItem.project_id, projectIds))
+    .groupBy(workItem.project_id, workItem.type, workItem.status)
   const result = new Map<string, ProjectItemCounts>()
   for (const projectId of projectIds) {
     result.set(projectId, { total: 0, completed: 0, pendingRequirements: 0, pendingBugs: 0 })
   }
-  for (const row of requirementRows) {
+  for (const row of rows) {
     const item = result.get(row.projectId)
     if (!item) continue
     item.total += row.value
-    if (row.status === 'passed') item.completed += row.value
-    if (row.status !== 'passed' && row.status !== 'cancelled') item.pendingRequirements += row.value
-  }
-  for (const row of bugRows) {
-    const item = result.get(row.projectId)
-    if (!item) continue
-    item.total += row.value
-    if (row.status === 'resolved' || row.status === 'closed') item.completed += row.value
-    if (row.status !== 'resolved' && row.status !== 'closed') item.pendingBugs += row.value
+    if (row.status === 'done') item.completed += row.value
+    if (row.status !== 'done' && row.status !== 'cancelled') {
+      if (row.type === 'bug') item.pendingBugs += row.value
+      else item.pendingRequirements += row.value
+    }
   }
   return result
 }
@@ -213,7 +206,7 @@ export async function findDailyActivity(db: Database, projectIds: string[], from
         inArray(activity.project_id, projectIds),
         gte(activity.created_at, from),
         lt(activity.created_at, toExclusive),
-        inArray(activity.entity_type, ['requirement', 'bug']),
+        inArray(activity.entity_type, ['work_item']),
       ),
     )
     .groupBy(activity.project_id, dateExpr)

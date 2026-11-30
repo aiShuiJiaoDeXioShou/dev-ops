@@ -8,7 +8,7 @@ import { loadConfig } from '../../src/platform/config/env.ts'
 import { migrateDatabase } from '../../src/platform/database/migrate.ts'
 import { team, teamMember } from '../../src/modules/identity/identity.tables.ts'
 import { project } from '../../src/modules/projects/projects.tables.ts'
-import { requirement } from '../../src/modules/requirements/requirements.tables.ts'
+import { workItem } from '../../src/modules/work-items/work-items.tables.ts'
 import { gitRepository } from '../../src/modules/code/code.tables.ts'
 import { gitConnection } from '../../src/modules/integrations/integrations.tables.ts'
 import type { GitAdapter } from '../../src/adapters/git/git.types.ts'
@@ -205,15 +205,15 @@ test('Git 连接创建、检查、同步、仓库关联、代码引用、撤权�
     owner_user_id: adminUser.userId,
     created_by_user_id: adminUser.userId,
   })
-  const requirementId = randomUUID()
-  await app.db.insert(requirement).values({
-    id: requirementId,
+  const workItemId = randomUUID()
+  await app.db.insert(workItem).values({
+    id: workItemId,
     team_id: teamId,
     project_id: projectId,
     number: 1,
-    title: 'Git 需求',
-    content_mode: 'markdown',
-    content_markdown: '正文',
+    type: 'feature',
+    title: 'Git 事项',
+    description_markdown: '正文',
     created_by_user_id: adminUser.userId,
   })
   const linked = await app.inject({
@@ -241,7 +241,7 @@ test('Git 连接创建、检查、同步、仓库关联、代码引用、撤权�
   const reference = await app.inject({
     method: 'POST',
     url: `/api/v1/projects/${projectId}/code-references`,
-    payload: { targetType: 'requirement', targetId: requirementId, repositoryId, objectType: 'issue', remoteId: '1' },
+    payload: { targetType: 'work_item', targetId: workItemId, repositoryId, objectType: 'issue', remoteId: '1' },
     headers: { cookie: adminUser.cookie },
   })
   assert.equal(reference.json().data.lastCheckStatus, 'ok', reference.body)

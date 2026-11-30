@@ -3,8 +3,7 @@ import { ApiError } from '../../platform/http/errors.ts'
 import { ERROR_CODES } from '../../platform/http/error-codes.ts'
 import { addComment } from '../collaboration/collaboration.service.ts'
 import { requireTeamMember, type SessionUser } from '../identity/identity.session.ts'
-import { findBugSummaryById } from '../bugs/bugs.repository.ts'
-import { findRequirementSummaryById } from '../requirements/requirements.repository.ts'
+import { findWorkItemSummaryById } from '../work-items/work-items.repository.ts'
 import { requireToolCapabilityGrant } from './tools.capabilities.ts'
 import {
   beginInvocation,
@@ -45,7 +44,7 @@ export interface ToolsRemoteCodePort {
 export interface CreateRemoteIssueInput {
   idempotencyKey: string
   repositoryId: string
-  bugId: string
+  workItemId: string
   title: string
   body: string
 }
@@ -53,7 +52,7 @@ export interface CreateRemoteIssueInput {
 /** 添加评论输入：本地事项或远端记录二选一。 */
 export interface AddToolCommentInput {
   idempotencyKey: string
-  targetType: 'requirement' | 'bug' | 'remote_issue' | 'remote_pull_request'
+  targetType: 'work_item' | 'remote_issue' | 'remote_pull_request'
   targetId?: string
   repositoryId?: string
   remoteNumber?: number
@@ -63,14 +62,14 @@ export interface AddToolCommentInput {
 /**
  * 创建远端写能力用例。
  * @param deps 数据库与代码模块端口。
- * @returns 创建远端 Issue、关联本地 Bug、添加本地/远端评论。
+ * @returns 创建远端 Issue、关联本地事项、添加本地/远端评论。
  */
 export function createRemoteWriteService(deps: { db: Database; code: ToolsRemoteCodePort }) {
   const { db, code } = deps
 
   /**
-   * 创建远端 Issue 并关联本地 Bug。
-   * @throws 缺能力、Bug/仓库不存在、重复创建或来源失败时抛出业务错误。
+   * 创建远端 Issue 并关联本地事项。
+   * @throws 缺能力、事项/仓库不存在、重复创建或来源失败时抛出业务错误。
    */
   async function createRemoteIssue(
     actor: SessionUser,
@@ -81,8 +80,8 @@ export function createRemoteWriteService(deps: { db: Database; code: ToolsRemote
     issue: { number: number; url: string | null }
   }> {
     const teamId = await requireToolCapabilityGrant(db, actor, projectId, 'create_issue')
-    const bug = await findBugSummaryById(db, input.bugId)
-    if (!bug || bug.projectId !== projectId) throw new ApiError(ERROR_CODES.NOT_FOUND, 'Bug 不存在')
+    const item = await findWorkItemSummaryById(db, input.workItemId)
+    if (!item || item.projectId !== projectId) throw new ApiError(ERROR_CODES.NOT_FOUND, '事项不存在')
     const title = input.title.trim()
     if (title.length === 0 || title.length > 200) {
       throw new ApiError(ERROR_CODES.VALIDATION_ERROR, 'Issue 标题长度必须在 1-200 字符之间')
@@ -98,12 +97,12 @@ export function createRemoteWriteService(deps: { db: Database; code: ToolsRemote
       requestFingerprint: buildRequestFingerprint({
         capability: 'create_issue',
         repositoryId: input.repositoryId,
-        bugId: input.bugId,
+        workItemId: input.workItemId,
         title,
       }),
       repositoryId: input.repositoryId,
-      targetRef: input.bugId,
-      inputSummary: { bugId: input.bugId, title },
+      targetRef: input.workItemId,
+      inputSummary: { workItemId: input.workItemId, title },
       createdByUserId: actor.id,
     })
     if (invocation.replayed) {
@@ -113,8 +112,8 @@ export function createRemoteWriteService(deps: { db: Database; code: ToolsRemote
     try {
       const issue = await code.createRemoteIssue(actor, projectId, input.repositoryId, { title, body })
       await code.createReference(actor, projectId, {
-        targetType: 'bug',
-        targetId: input.bugId,
+        targetType: 'work_item',
+        targetId: input.workItemId,
         repositoryId: input.repositoryId,
         objectType: 'issue',
         remoteId: String(issue.number),
@@ -151,13 +150,10 @@ export function createRemoteWriteService(deps: { db: Database; code: ToolsRemote
     if (body.length === 0 || body.length > 5000) {
       throw new ApiError(ERROR_CODES.VALIDATION_ERROR, '评论正文长度必须在 1-5000 字符之间')
     }
-    if (input.targetType === 'requirement' || input.targetType === 'bug') {
+    if (input.targetType === 'work_item') {
       if (!input.targetId) throw new ApiError(ERROR_CODES.VALIDATION_ERROR, '缺少评论目标')
       await requireTeamMember(db, actor.id, teamId)
-      const target =
-        input.targetType === 'requirement'
-          ? await findRequirementSummaryById(db, input.targetId)
-          : await findBugSummaryById(db, input.targetId)
+      const target = await findWorkItemSummaryById(db, input.targetId)
       if (!target || target.projectId !== projectId) throw new ApiError(ERROR_CODES.NOT_FOUND, '评论目标不存在')
       const invocation = await beginInvocation(db, {
         teamId,

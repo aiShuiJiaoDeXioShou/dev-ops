@@ -87,7 +87,7 @@ export const unlinkRepositoryBodySchema = Type.Object(
 )
 export const createReferenceBodySchema = Type.Object(
   {
-    targetType: Type.Union([Type.Literal('requirement'), Type.Literal('bug')]),
+    targetType: Type.Literal('work_item'),
     targetId: uuidSchema,
     repositoryId: uuidSchema,
     objectType: Type.Union([Type.Literal('commit'), Type.Literal('issue'), Type.Literal('change_request')]),

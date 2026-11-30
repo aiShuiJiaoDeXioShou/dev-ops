@@ -7,12 +7,11 @@ import { migrateDatabase } from '../../src/platform/database/migrate.ts'
 import { loadConfig } from '../../src/platform/config/env.ts'
 import { team, teamMember } from '../../src/modules/identity/identity.tables.ts'
 import { project } from '../../src/modules/projects/projects.tables.ts'
-import { requirement } from '../../src/modules/requirements/requirements.tables.ts'
-import { bug, bugRequirementLink } from '../../src/modules/bugs/bugs.tables.ts'
+import { workItem, workItemLink } from '../../src/modules/work-items/work-items.tables.ts'
 import { createAuthenticatedUser } from '../support/auth.ts'
 import { FakeMailer } from '../support/fake-mailer.ts'
 
-test('负责人可用性、ownerUnavailable 筛选与需求 needsReview', { timeout: 90_000 }, async (t) => {
+test('负责人可用性、ownerUnavailable 与事项 assigneeUnavailable 筛选', { timeout: 90_000 }, async (t) => {
   const cleanup: Array<() => Promise<unknown>> = []
   t.after(async () => {
     const errors: unknown[] = []
@@ -82,37 +81,39 @@ test('负责人可用性、ownerUnavailable 筛选与需求 needsReview', { time
     owner_user_id: ownerUser.userId,
     created_by_user_id: adminUser.userId,
   })
-  await app.db.insert(requirement).values({
-    id: requirementId,
-    team_id: teamId,
-    project_id: projectId,
-    number: 1,
-    title: '需复核需求',
-    content_mode: 'markdown',
-    content_markdown: '正文',
-    dev_owner_user_id: ownerUser.userId,
-    test_owner_user_id: ownerUser.userId,
-    status: 'passed',
-    created_by_user_id: adminUser.userId,
-  })
-  await app.db.insert(bug).values({
-    id: bugId,
-    team_id: teamId,
-    project_id: projectId,
-    number: 1,
-    title: '未解决缺陷',
-    phenomenon: '现象',
-    expected_behavior: '预期',
-    reproduction: '复现',
-    fix_owner_user_id: ownerUser.userId,
-    status: 'in_fix',
-    created_by_user_id: adminUser.userId,
-  })
-  await app.db.insert(bugRequirementLink).values({
+  await app.db.insert(workItem).values([
+    {
+      id: requirementId,
+      team_id: teamId,
+      project_id: projectId,
+      number: 1,
+      type: 'feature',
+      title: '需复核需求',
+      description_markdown: '正文',
+      assignee_user_id: ownerUser.userId,
+      status: 'done',
+      created_by_user_id: adminUser.userId,
+    },
+    {
+      id: bugId,
+      team_id: teamId,
+      project_id: projectId,
+      number: 2,
+      type: 'bug',
+      title: '未解决缺陷',
+      description_markdown: '现象',
+      assignee_user_id: ownerUser.userId,
+      status: 'in_progress',
+      created_by_user_id: adminUser.userId,
+    },
+  ])
+  const [sourceId, targetId] = requirementId < bugId ? [requirementId, bugId] : [bugId, requirementId]
+  await app.db.insert(workItemLink).values({
     id: randomUUID(),
     team_id: teamId,
-    bug_id: bugId,
-    requirement_id: requirementId,
+    project_id: projectId,
+    source_item_id: sourceId,
+    target_item_id: targetId,
     created_by_user_id: adminUser.userId,
   })
   const headers = { cookie: adminUser.cookie }
@@ -127,24 +128,14 @@ test('负责人可用性、ownerUnavailable 筛选与需求 needsReview', { time
   })
   assert.equal(projectList.json().data.total, 1)
 
-  const requirementList = await app.inject({
+  const itemList = await app.inject({
     method: 'GET',
-    url: `/api/v1/projects/${projectId}/requirements?ownerUnavailable=true`,
+    url: `/api/v1/projects/${projectId}/work-items?assigneeUnavailable=true`,
     headers,
   })
-  const requirementItem = requirementList.json().data.items[0]
-  assert.equal(requirementItem.devOwner.status, 'disabled')
-  assert.equal(requirementItem.devOwner.available, false)
-  assert.equal(requirementItem.needsReview, true)
-
-  const bugList = await app.inject({
-    method: 'GET',
-    url: `/api/v1/projects/${projectId}/bugs?ownerUnavailable=true`,
-    headers,
-  })
-  const bugItem = bugList.json().data.items[0]
-  assert.equal(bugItem.fixOwner.status, 'disabled')
-  assert.equal(bugItem.fixOwner.available, false)
+  assert.equal(itemList.json().data.total, 2)
+  assert.equal(itemList.json().data.items[0].assignee.status, 'disabled')
+  assert.equal(itemList.json().data.items[0].assignee.available, false)
 
   await app.db
     .update(teamMember)

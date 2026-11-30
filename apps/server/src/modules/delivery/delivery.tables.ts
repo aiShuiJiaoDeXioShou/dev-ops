@@ -110,7 +110,7 @@ export const buildRecordTarget = appSchema.table(
   (table) => [
     primaryKey({ name: 'pk_build_record_target_id', columns: [table.id] }),
     unique('uk_build_record_target').on(table.build_id, table.target_type, table.target_id),
-    check('ck_build_record_target_type', sql`${table.target_type} in ('requirement', 'bug')`),
+    check('ck_build_record_target_type', sql`${table.target_type} = 'work_item'`),
     index('idx_build_record_target_target').on(table.target_type, table.target_id),
   ],
 )

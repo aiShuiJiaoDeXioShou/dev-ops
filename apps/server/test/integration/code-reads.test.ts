@@ -309,7 +309,7 @@ test('代码提交与 PR 读取：权限、分页、筛选、来源失败分类�
     team_id: teamId,
     project_id: projectId,
     repository_id: repositoryId,
-    target_type: 'requirement',
+    target_type: 'work_item',
     last_checked_at: new Date(),
     last_check_status: 'ok',
     created_by_user_id: adminUser.userId,

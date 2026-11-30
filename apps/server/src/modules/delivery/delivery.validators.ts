@@ -26,7 +26,7 @@ export const ARTIFACT_STATUSES = ['available', 'expired', 'invalid'] as const
 export type ArtifactStatus = (typeof ARTIFACT_STATUSES)[number]
 
 /** 构建记录可关联的事项类型。 */
-export const TARGET_TYPES = ['requirement', 'bug'] as const
+export const TARGET_TYPES = ['work_item'] as const
 export type BuildTargetType = (typeof TARGET_TYPES)[number]
 
 /** 运行版本核对状态；无法核对时不得用历史值冒充已确认。 */

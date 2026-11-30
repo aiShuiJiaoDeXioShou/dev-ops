@@ -79,7 +79,7 @@ export const codeReference = appSchema.table(
       table.target_type,
       table.target_id,
     ),
-    check('ck_code_reference_target_type', sql`${table.target_type} in ('requirement', 'bug')`),
+    check('ck_code_reference_target_type', sql`${table.target_type} = 'work_item'`),
     check('ck_code_reference_object_type', sql`${table.object_type} in ('commit', 'issue', 'change_request')`),
     check(
       'ck_code_reference_check_status',

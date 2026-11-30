@@ -1,6 +1,6 @@
 import type { OwnerRef } from '../identity/identity.display.ts'
 import type { AttachmentRow } from './attachments.repository.ts'
-import type { AttachmentStatus, AttachmentTargetType } from './attachments.tables.ts'
+import type { AttachmentKind, AttachmentStage, AttachmentStatus, AttachmentTargetType } from './attachments.tables.ts'
 
 /**
  * 判断数据库 text 值是否为合法附件状态。
@@ -14,10 +14,30 @@ export function isAttachmentStatus(value: string): value is AttachmentStatus {
 /**
  * 判断数据库 text 值是否为合法附件目标类型。
  * @param value 数据库读出的目标类型文本。
- * @returns 是否属于 requirement / bug。
+ * @returns 是否属于 work_item。
  */
 export function isAttachmentTargetType(value: string): value is AttachmentTargetType {
-  return value === 'requirement' || value === 'bug'
+  return value === 'work_item' || value === 'bot_message'
+}
+
+/** 判断字符串是否为合法附件阶段。 */
+export function isAttachmentStage(value: string): value is AttachmentStage {
+  return value === 'context' || value === 'verification'
+}
+
+/** 判断字符串是否为合法附件用途分类。 */
+export function isAttachmentKind(value: string): value is AttachmentKind {
+  return value === 'screenshot' || value === 'video' || value === 'design' || value === 'report' || value === 'other'
+}
+
+function toAttachmentStage(value: string): AttachmentStage {
+  if (!isAttachmentStage(value)) throw new Error(`数据库附件阶段不合法: ${value}`)
+  return value
+}
+
+function toAttachmentKind(value: string): AttachmentKind {
+  if (!isAttachmentKind(value)) throw new Error(`数据库附件分类不合法: ${value}`)
+  return value
 }
 
 /** 上传成功返回的附件摘要；不包含对象键与桶标识。 */
@@ -27,6 +47,8 @@ export interface AttachmentUploadView {
   sizeBytes: number
   contentType: string | null
   sha256: string
+  stage: AttachmentStage
+  kind: AttachmentKind
   status: 'temp'
   uploadedAt: string
 }
@@ -38,6 +60,8 @@ export interface AttachmentSummary {
   sizeBytes: number
   contentType: string | null
   sha256: string
+  stage: AttachmentStage
+  kind: AttachmentKind
   uploadedBy: OwnerRef
   createdAt: string
   downloadUrl: string
@@ -67,6 +91,8 @@ export function toAttachmentUploadView(row: AttachmentRow): AttachmentUploadView
     sizeBytes: row.size_bytes,
     contentType: row.content_type,
     sha256: row.sha256,
+    stage: toAttachmentStage(row.stage),
+    kind: toAttachmentKind(row.kind),
     status: row.status,
     uploadedAt: row.created_at.toISOString(),
   }
@@ -87,6 +113,8 @@ export function toAttachmentSummary(row: AttachmentRow, uploadedBy: OwnerRef): A
     sizeBytes: row.size_bytes,
     contentType: row.content_type,
     sha256: row.sha256,
+    stage: toAttachmentStage(row.stage),
+    kind: toAttachmentKind(row.kind),
     uploadedBy,
     createdAt: row.created_at.toISOString(),
     downloadUrl: attachmentDownloadUrl(row.id),

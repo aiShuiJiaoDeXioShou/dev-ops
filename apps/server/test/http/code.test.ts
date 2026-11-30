@@ -18,7 +18,7 @@ test('未登录访问仓库与代码引用接口返回 UNAUTHENTICATED', async (
       method: 'POST',
       url: `/api/v1/projects/${projectId}/code-references`,
       payload: {
-        targetType: 'requirement',
+        targetType: 'work_item',
         targetId: projectId,
         repositoryId: projectId,
         objectType: 'issue',

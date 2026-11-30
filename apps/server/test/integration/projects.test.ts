@@ -351,9 +351,9 @@ test('项目创建、筛选、版本冲突、权限、跨团队与活动记录',
 
     const child = await app.inject({
       method: 'POST',
-      url: `/api/v1/projects/${targetId}/requirements`,
+      url: `/api/v1/projects/${targetId}/work-items`,
       headers: devHeaders,
-      payload: { title: '回收站保留的需求', contentMode: 'markdown', contentMarkdown: '项目删除后保留' },
+      payload: { type: 'feature', title: '回收站保留的事项', descriptionMarkdown: '项目删除后保留' },
     })
     assert.equal(child.json().success, true, child.body)
     const childId: string = child.json().data.id
@@ -432,7 +432,7 @@ test('项目创建、筛选、版本冲突、权限、跨团队与活动记录',
         sha256: hash,
         uploaded_by_user_id: devUser.userId,
         ...(projectId === targetId
-          ? { status: 'bound', target_type: 'requirement', target_id: childId, bound_at: new Date() }
+          ? { status: 'bound', target_type: 'work_item', target_id: childId, bound_at: new Date() }
           : {}),
       })
     }
@@ -478,9 +478,9 @@ test('项目创建、筛选、版本冲突、权限、跨团队与活动记录',
     }
     const deletedVersion = version + 1
     assert.equal((await readTarget()).json().code, 'NOT_FOUND')
-    assert.equal((await readTarget('/requirements')).json().code, 'NOT_FOUND')
+    assert.equal((await readTarget('/work-items')).json().code, 'NOT_FOUND')
     assert.equal(
-      (await app.inject({ url: `/api/v1/requirements/${childId}`, headers: viewHeaders })).json().code,
+      (await app.inject({ url: `/api/v1/work-items/${childId}`, headers: viewHeaders })).json().code,
       'NOT_FOUND',
     )
     assert.equal(
@@ -540,7 +540,7 @@ test('项目创建、筛选、版本冲突、权限、跨团队与活动记录',
     assert.equal((await post('restore', { version: deletedVersion })).json().success, true)
     assert.equal((await readTarget()).json().data.name, '内部平台')
     assert.equal((await readTarget()).json().data.status, 'paused')
-    const restoredChild = await app.inject({ url: `/api/v1/requirements/${childId}`, headers: viewHeaders })
+    const restoredChild = await app.inject({ url: `/api/v1/work-items/${childId}`, headers: viewHeaders })
     assert.equal(restoredChild.json().data.attachments[0].contentAvailable, false)
     assert.equal(restoredChild.json().data.attachments[0].id, attachmentId)
     const download = await app.inject({ url: `/api/v1/attachments/${attachmentId}/download`, headers: viewHeaders })

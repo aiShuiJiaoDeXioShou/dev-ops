@@ -171,7 +171,7 @@ export const createPullRequestResponseSchema = apiResponseSchema(
 
 /** 创建远端 Issue 请求体。 */
 export const createRemoteIssueBodySchema = Type.Object(
-  { repositoryId: uuidSchema, bugId: uuidSchema, title: Type.String(), body: Type.String() },
+  { repositoryId: uuidSchema, workItemId: uuidSchema, title: Type.String(), body: Type.String() },
   { additionalProperties: false },
 )
 
@@ -187,8 +187,7 @@ export const createRemoteIssueResponseSchema = apiResponseSchema(
 export const addToolCommentBodySchema = Type.Object(
   {
     targetType: Type.Union([
-      Type.Literal('requirement'),
-      Type.Literal('bug'),
+      Type.Literal('work_item'),
       Type.Literal('remote_issue'),
       Type.Literal('remote_pull_request'),
     ]),

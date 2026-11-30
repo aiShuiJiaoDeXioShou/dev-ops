@@ -31,7 +31,14 @@ import {
   type AttachmentRow,
 } from './attachments.repository.ts'
 import { resolveAttachmentDeleteAuthority } from './attachments.binding.ts'
-import { isAttachmentStatus, toAttachmentUploadView, type AttachmentUploadView } from './attachments.view.ts'
+import type { AttachmentKind, AttachmentStage } from './attachments.tables.ts'
+import {
+  isAttachmentKind,
+  isAttachmentStage,
+  isAttachmentStatus,
+  toAttachmentUploadView,
+  type AttachmentUploadView,
+} from './attachments.view.ts'
 
 /** 结构化告警日志；用于记录清理失败等无法转化为业务结果的问题。 */
 export type AttachmentLogSink = (message: string, context?: Record<string, unknown>) => void
@@ -53,6 +60,10 @@ export type AttachmentUploadRequest = ({ projectId: string } | { conversationId:
   contentTypeHeader: string | undefined
   /** `Content-Length` 请求头原值。 */
   contentLengthHeader: string | undefined
+  /** `X-Attachment-Stage`，可选阶段分类（context / verification）。 */
+  stageHeader?: string | undefined
+  /** `X-Attachment-Kind`，可选用途分类（screenshot / video / design / report / other）。 */
+  kindHeader?: string | undefined
   source: Readable
 }
 
@@ -103,6 +114,33 @@ function decodeFileNameHeader(raw: string | undefined): string {
   } catch {
     throw new ApiError(ERROR_CODES.ATTACHMENT_INVALID, 'X-File-Name 编码不合法')
   }
+}
+
+/** 解析可选附件阶段头，默认 context。 */
+function normalizeStage(raw: string | undefined): AttachmentStage {
+  if (!raw || raw.trim().length === 0) return 'context'
+  const value = raw.trim().toLowerCase()
+  if (!isAttachmentStage(value)) {
+    throw new ApiError(ERROR_CODES.ATTACHMENT_INVALID, 'X-Attachment-Stage 取值不合法')
+  }
+  return value
+}
+
+/** 解析可选附件用途头；省略时按 MIME 与扩展名推断。 */
+function normalizeKind(raw: string | undefined, fileName: string, contentType: string | null): AttachmentKind {
+  if (raw && raw.trim().length > 0) {
+    const value = raw.trim().toLowerCase()
+    if (!isAttachmentKind(value)) {
+      throw new ApiError(ERROR_CODES.ATTACHMENT_INVALID, 'X-Attachment-Kind 取值不合法')
+    }
+    return value
+  }
+  const mime = contentType?.split(';')[0]?.trim().toLowerCase() ?? ''
+  const ext = fileName.split('.').at(-1)?.toLowerCase() ?? ''
+  if (mime.startsWith('image/') || ['png', 'jpg', 'jpeg', 'gif', 'webp', 'avif'].includes(ext)) return 'screenshot'
+  if (mime.startsWith('video/') || ['mp4', 'webm', 'mov'].includes(ext)) return 'video'
+  if (ext === 'html' || ext === 'htm' || ext === 'svg') return 'design'
+  return 'other'
 }
 
 /** 规范化文件 MIME；仅作展示，不参与安全判定。 */
@@ -192,6 +230,8 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
     const contentLength = parseAttachmentContentLength(request.contentLengthHeader, policy.maxFileBytes)
     const fileName = normalizeAttachmentFileName(decodeFileNameHeader(request.fileNameHeader))
     const contentType = normalizeContentType(request.contentTypeHeader)
+    const stage = normalizeStage(request.stageHeader)
+    const kind = normalizeKind(request.kindHeader, fileName, contentType)
     const bucket = await resolveDefaultBucket()
     const attachmentId = randomUUID()
     const storageKey = storage.attachmentStorageKey({
@@ -247,6 +287,8 @@ export function createAttachmentsService(options: AttachmentsServiceOptions): At
             sizeBytes: written.sizeBytes,
             contentType,
             sha256: written.sha256,
+            stage,
+            kind,
             uploadedByUserId: actor.id,
           })
           if ('projectId' in scope)
