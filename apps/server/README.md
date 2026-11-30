@@ -83,7 +83,7 @@ pnpm --dir apps/server dev
 | `ATTACHMENT_TEMP_TTL_HOURS`      | `24`                              | 未绑定临时附件保留小时数，范围 1–168                              |
 | `STORAGE_PROBE_TIMEOUT_MS`       | `10000`                           | 储存桶连接测试超时，范围 1–60 秒                                  |
 
-`ROOT_EMAIL`、`ROOT_INITIAL_PASSWORD` 只由 `seed:root` 一次性使用，不进入常驻服务配置。
+`ROOT_EMAIL`、`ROOT_INITIAL_PASSWORD` 只由 `seed:root` 一次性使用，不进入常驻服务配置；`RESET_EMAIL`、`RESET_NEW_PASSWORD` 只由运维脚本 `reset:password` 一次性使用（新密码也支持通过标准输入管道传入）。
 
 ## 目录与扩展约定
 
@@ -132,7 +132,7 @@ apps/server/
 
 `POST /api/v1/projects/:projectId/code-references` 带 `replaceReferenceId` 时，核对新目标后在同一事务替换同一事项的引用。需求与 Bug 的解除关联及代码引用移除沿用现有操作接口，原因写入操作记录。
 
-- 身份：`/api/v1/auth/*`（Better Auth 协议端点，保留库状态码，显式例外）、`/me/teams`、`/platform/teams`、团队邀请/成员接口。
+- 身份：`/api/v1/auth/*`（Better Auth 协议端点，保留库状态码，显式例外）、`/me/teams`、`/platform/teams`、`/platform/users/reset-password`（平台管理员重置指定用户密码，仅人工可用并排除出 Bot API 目录）、团队邀请/成员接口。
 - 项目：`/teams/:teamId/projects`、`/projects/:projectId`、`/update`、`/stats`。
 - 需求：项目需求列表/创建、详情/更新、评论/活动、提测/测试/通过/取消/恢复等动作、提测历史。
 - Bug：项目 Bug 列表/创建、详情/更新、修复/回归/关闭/重开、需求关联、评论/活动。
@@ -140,7 +140,7 @@ apps/server/
 - 集成：`/git-providers`、团队 Git 连接、检查/同步/撤权、授权回调；Gitea Token 与 GitHub App 凭据加密保存。
 - 代码：项目仓库关联/移除、可关联仓库、代码引用创建/刷新/移除。
 - 所有自研业务接口只注册 GET/POST，返回 HTTP 200 信封；未知 API 路径也返回 200 + `NOT_FOUND`。未处理异常才返回 500。
-- root 初始化：`pnpm --dir apps/server seed:root`；本地 SMTP 可使用 Mailpit（`SMTP_URL=smtp://127.0.0.1:1025`）。
+- root 初始化：`pnpm --dir apps/server seed:root`；运维重置密码：`RESET_EMAIL=<邮箱> pnpm --dir apps/server reset:password`（新密码通过 `RESET_NEW_PASSWORD` 或标准输入管道提供）；本地 SMTP 可使用 Mailpit（`SMTP_URL=smtp://127.0.0.1:1025`）。
 
 ## 项目代码目录
 

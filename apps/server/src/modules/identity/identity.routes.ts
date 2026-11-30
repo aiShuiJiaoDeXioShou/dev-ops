@@ -6,7 +6,8 @@ import type { IdentityAuth } from './identity.auth.ts'
 function toHeaders(source: Record<string, string | string[] | undefined>): Headers {
   const headers = new Headers()
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined) continue
+    // HTTP/2 伪请求头（:method、:path 等）不是合法 Fetch Header 名称，需过滤避免构造 Request 异常。
+    if (value === undefined || name.startsWith(':')) continue
     if (Array.isArray(value)) {
       for (const item of value) headers.append(name, item)
     } else {
@@ -47,6 +48,8 @@ export const identityAuthRoutes: FastifyPluginAsync<{ auth: IdentityAuth; origin
       const init: RequestInit = { method: request.method, headers }
       if (request.method !== 'GET' && request.body !== undefined) {
         init.body = JSON.stringify(request.body)
+        // 重新序列化后长度可能与原始请求体不同，移除旧 Content-Length 交给 Request 重新计算。
+        headers.delete('content-length')
         headers.set('content-type', 'application/json')
       }
 

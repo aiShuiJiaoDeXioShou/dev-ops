@@ -1,6 +1,6 @@
 import type { FastifyPluginAsyncTypebox } from '@fastify/type-provider-typebox'
 import { success } from '../../platform/http/response.ts'
-import { requireActor } from './identity.actor.ts'
+import { requireActor, requireHumanActor } from './identity.actor.ts'
 import type { IdentityService } from './identity.service.ts'
 import type { IdentityAuth } from './identity.auth.ts'
 import {
@@ -18,6 +18,8 @@ import {
   memberParamsSchema,
   memberResponseSchema,
   memberUpdateBodySchema,
+  resetUserPasswordBodySchema,
+  resetUserPasswordResponseSchema,
   teamParamsSchema,
   myTeamsResponseSchema,
   updateTeamBodySchema,
@@ -70,6 +72,24 @@ export const identityTeamRoutes: FastifyPluginAsyncTypebox<{
     async (request) => {
       const user = await requireActor(request)
       return success(await options.service.createTeamAsRoot(user, request.body), request.id)
+    },
+  )
+
+  app.post(
+    '/platform/users/reset-password',
+    {
+      config: { idempotency: false },
+      schema: {
+        summary: '平台管理员重置指定用户密码',
+        description:
+          '由平台管理员重置指定邮箱用户的登录密码，更新密码哈希并撤销目标用户全部已有登录会话与未消费重置令牌。仅允许人工平台管理员调用，不向 Bot 开放。',
+        body: resetUserPasswordBodySchema,
+        response: { 200: resetUserPasswordResponseSchema },
+      },
+    },
+    async (request) => {
+      const user = await requireHumanActor(request)
+      return success(await options.service.resetUserPasswordAsRoot(user, request.body), request.id)
     },
   )
 
